@@ -28,100 +28,67 @@ var fileDecOptions = []FileOption{
 }
 
 func (a *App) viewFile(c *ui.Context) {
-	t := c.Theme()
+	p := a.palette(c)
 
-	ui.Column(c).Gap(16).Children(func() {
+	ui.Column(c).Gap(14).Children(func() {
+		PageHeader(c, "文件编解码", "本地文件 AES-256 原地加解密与哈希校验值计算", nil)
+
 		// 1. Mode Card
 		Card(c, "处理模式", IconFile, nil, func() {
-			ui.Column(c).Gap(14).Children(func() {
+			ui.Column(c).Gap(12).Children(func() {
 				// Encrypt & Hash
-				SectionHeader(c, "加密与哈希 (Encrypt & Hash)", ui.Hex("#2563eb"))
-				ui.Row(c).Gap(6).Wrap().Children(func() {
-					for _, opt := range fileEncOptions {
-						o := opt
-						selected := a.fileOpt == o.Value
-						btn := ui.Row(c).
-							Padding(6, 12).
-							Radius(8).
-							Border(1, t.Border).
-							Cursor(ui.CursorPointer)
-
-						if selected {
-							btn.Background(ui.Hex("#2563eb")).Border(1, ui.Hex("#2563eb"))
-						} else {
-							btn.Background(t.Surface)
-						}
-
-						if !a.fileIsProcessing && btn.Clicked() {
-							a.fileOpt = o.Value
-							a.fileOutText = ""
-						}
-
-						btn.Children(func() {
-							textColor := t.Text
-							if selected {
-								textColor = ui.RGB(255, 255, 255)
+				ui.Column(c).Gap(6).Children(func() {
+					SectionLabel(c, "加密与哈希")
+					ui.Row(c).Gap(6).Wrap().Children(func() {
+						for _, opt := range fileEncOptions {
+							o := opt
+							if OptionChip(c, o.Name, a.fileOpt == o.Value, a.fileIsProcessing) {
+								a.fileOpt = o.Value
+								a.fileOutText = ""
 							}
-							ui.Text(c, o.Name).FontSize(12).Bold().TextColor(textColor)
-						})
-					}
+						}
+					})
 				})
 
 				// Decrypt
-				SectionHeader(c, "解密与还原 (Decrypt)", ui.Hex("#16a34a"))
-				ui.Row(c).Gap(6).Wrap().Children(func() {
-					for _, opt := range fileDecOptions {
-						o := opt
-						selected := a.fileOpt == o.Value
-						btn := ui.Row(c).
-							Padding(6, 12).
-							Radius(8).
-							Border(1, t.Border).
-							Cursor(ui.CursorPointer)
-
-						if selected {
-							btn.Background(ui.Hex("#16a34a")).Border(1, ui.Hex("#16a34a"))
-						} else {
-							btn.Background(t.Surface)
-						}
-
-						if !a.fileIsProcessing && btn.Clicked() {
-							a.fileOpt = o.Value
-							a.fileOutText = ""
-						}
-
-						btn.Children(func() {
-							textColor := t.Text
-							if selected {
-								textColor = ui.RGB(255, 255, 255)
+				ui.Column(c).Gap(6).Children(func() {
+					SectionLabel(c, "解密与还原")
+					ui.Row(c).Gap(6).Wrap().Children(func() {
+						for _, opt := range fileDecOptions {
+							o := opt
+							if OptionChip(c, o.Name, a.fileOpt == o.Value, a.fileIsProcessing) {
+								a.fileOpt = o.Value
+								a.fileOutText = ""
 							}
-							ui.Text(c, o.Name).FontSize(12).Bold().TextColor(textColor)
-						})
-					}
+						}
+					})
 				})
 
 				// Secret Key field if encrypt or decrypt
 				if a.fileOpt == "encrypt" || a.fileOpt == "decrypt" {
 					ui.Column(c).
-						Padding(12, 14).
-						Radius(8).
-						Background(t.Surface).
-						Border(1, t.Border).
-						Gap(8).
+						Padding(10, 12).
+						Radius(6).
+						Background(p.SubPanel).
+						Border(1, p.Border).
+						Gap(6).
 						Children(func() {
 							ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "密钥 (Secret Key)").FontSize(12).Bold().TextColor(t.Accent)
-								eyeBtn := ui.Row(c).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+								ui.Text(c, "密钥 (Secret Key)").FontSize(11).Bold().TextColor(p.TextSecondary)
+								eyeBtn := ui.ButtonBase(c).Padding(2, 6).Radius(4).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+								if eyeBtn.Hovered() {
+									eyeBtn.Background(p.SurfaceHover)
+								}
 								if eyeBtn.Clicked() {
 									a.fileSecretVisible = !a.fileSecretVisible
 								}
 								eyeBtn.Children(func() {
 									if a.fileSecretVisible {
-										ui.Icon(c, IconEyeOff).Size(14, 14).TextColor(t.TextMuted)
-										ui.Text(c, "隐藏").FontSize(11).TextColor(t.TextMuted)
+										ui.Icon(c, IconEyeOff).Size(13, 13).TextColor(p.TextMuted)
+										ui.Text(c, "隐藏").FontSize(11).TextColor(p.TextMuted)
 									} else {
-										ui.Icon(c, IconEye).Size(14, 14).TextColor(t.TextMuted)
-										ui.Text(c, "显示").FontSize(11).TextColor(t.TextMuted)
+										ui.Icon(c, IconEye).Size(13, 13).TextColor(p.TextMuted)
+										ui.Text(c, "显示").FontSize(11).TextColor(p.TextMuted)
 									}
 								})
 							})
@@ -138,32 +105,37 @@ func (a *App) viewFile(c *ui.Context) {
 		})
 
 		// 2. File Selection Card (Supports Drag and Drop & Browse)
-		Card(c, "文件路径", IconFolder, nil, func() {
+		Card(c, "目标文件", IconFolder, nil, func() {
 			dropZone := ui.Row(c).
-				Padding(12, 16).
-				Radius(10).
-				Background(t.Surface).
-				Border(1, t.Border).
+				Padding(12, 14).
+				Radius(6).
+				Background(p.SubPanel).
+				Border(1, p.Border).
 				AlignItems(ui.Center).
-				Justify(ui.SpaceBetween)
+				Justify(ui.SpaceBetween).
+				Gap(12)
 
-			if files := dropZone.DroppedFiles(); len(files) > 0 {
-				a.filePath = files[0]
-				a.fileOutText = ""
-				c.Toast("已选择文件: " + filepath.Base(files[0]))
-			}
-			if dropZone.FileDragOver() {
-				dropZone.Border(2, t.Accent)
+			if !a.fileIsProcessing {
+				if files := dropZone.DroppedFiles(); len(files) > 0 {
+					a.filePath = files[0]
+					a.fileOutText = ""
+					c.Toast("已选择文件: " + filepath.Base(files[0]))
+				}
+				if dropZone.FileDragOver() {
+					dropZone.Border(2, p.Accent).Background(p.AccentSoft)
+				}
 			}
 
 			dropZone.Children(func() {
-				ui.Column(c).Gap(4).Grow(1).Children(func() {
-					ui.Text(c, "支持直接将文件拖拽至此，或点击右侧浏览").FontSize(11).TextColor(t.TextMuted)
+				ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
+					ui.Text(c, "支持直接将文件拖拽至此，或点击右侧选择").FontSize(11).TextColor(p.TextMuted)
 					displayPath := a.filePath
+					pathColor := p.Text
 					if displayPath == "" {
 						displayPath = "未选择任何文件"
+						pathColor = p.TextMuted
 					}
-					ui.Text(c, displayPath).FontSize(13).Bold().TextColor(t.Text).MaxLines(1)
+					ui.Text(c, displayPath).FontSize(12).Bold().Font("monospace").TextColor(pathColor).MaxLines(1)
 				})
 
 				if ui.Button(c, "浏览文件").Disabled(a.fileIsProcessing).Clicked() {
@@ -186,12 +158,12 @@ func (a *App) viewFile(c *ui.Context) {
 		if a.fileShowProgress {
 			Card(c, "处理进度", nil, nil, func() {
 				ui.Column(c).Gap(8).Children(func() {
-					ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
+					ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Spinner(c)
-							ui.Text(c, "正在处理中...").FontSize(12).TextColor(t.Accent)
+							ui.Text(c, "正在处理中...").FontSize(12).TextColor(p.AccentText)
 						})
-						ui.Textf(c, "%d%%", a.fileProgress).FontSize(13).Bold().TextColor(t.Accent)
+						ui.Textf(c, "%d%%", a.fileProgress).FontSize(12).Bold().Font("monospace").TextColor(p.AccentText)
 					})
 					ui.Progress(c, float64(a.fileProgress)/100.0)
 				})
@@ -200,9 +172,9 @@ func (a *App) viewFile(c *ui.Context) {
 
 		// 4. Output Result (for Hash modes)
 		if a.fileOutText != "" {
-			Card(c, "计算结果", nil, func() {
+			Card(c, "计算结果", IconCheck, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					PillBadge(c, fmt.Sprintf("LEN: %d", len([]rune(a.fileOutText))))
+					PillBadge(c, fmt.Sprintf("LEN %d", len([]rune(a.fileOutText))))
 					CopyButton(c, a.fileOutText)
 				})
 			}, func() {
@@ -214,10 +186,10 @@ func (a *App) viewFile(c *ui.Context) {
 		}
 
 		// 5. Execution Button
-		ui.Row(c).Justify(ui.Center).Padding(8, 0, 0).Children(func() {
-			btn := ui.PrimaryButton(c, "立即开始处理").
-				Width(240).
-				Height(42).
+		ui.Row(c).Justify(ui.End).Padding(4, 0, 0).Children(func() {
+			btn := ui.PrimaryButton(c, "开始处理").
+				Width(180).
+				Height(36).
 				Disabled(a.fileIsProcessing || a.filePath == "")
 
 			if btn.Clicked() {
@@ -228,28 +200,34 @@ func (a *App) viewFile(c *ui.Context) {
 		// Modal Confirmation for Encryption
 		if a.fileConfirmModal {
 			ui.Modal(c, &a.fileConfirmModal, func() {
-				ui.Column(c).Gap(14).Padding(8).Children(func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, IconWarn).Size(28, 28).TextColor(ui.Hex("#dc2626"))
-						ui.Text(c, "确认加密该文件?").FontSize(18).Bold().TextColor(t.Text)
+				ModalShell(c, 420, func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, IconWarn).Size(20, 20).TextColor(p.Danger)
+						ui.Text(c, "确认原地加密文件").FontSize(15).Bold().TextColor(p.Text)
 					})
 
-					ui.Text(c, "加密操作将直接替换原文件。如果密钥丢失，文件内容将永久无法找回，请务必妥善保管密钥！").
-						FontSize(13).
-						TextColor(t.TextMuted)
-
-					ui.Textf(c, "目标文件: %s", filepath.Base(a.filePath)).
+					ui.Text(c, "加密操作将直接覆盖原文件。如果密钥丢失，文件内容将无法找回，请确认密钥已妥善保管。").
 						FontSize(12).
-						Bold().
-						TextColor(t.Text)
+						TextColor(p.TextSecondary).
+						Wrap()
 
-					ui.Row(c).Gap(10).Justify(ui.End).Padding(8, 0, 0).Children(func() {
+					ui.Row(c).
+						Padding(8, 10).
+						Radius(6).
+						Background(p.SubPanel).
+						Border(1, p.Border).
+						Children(func() {
+							ui.Textf(c, "目标文件: %s", filepath.Base(a.filePath)).
+								FontSize(11).
+								Font("monospace").
+								TextColor(p.Text)
+						})
+
+					ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0).Children(func() {
 						if ui.Button(c, "取消").Clicked() {
 							a.fileConfirmModal = false
 						}
-						confirmBtn := ui.Button(c, "确认并开始加密")
-						confirmBtn.Background(ui.Hex("#dc2626")).TextColor(ui.RGB(255, 255, 255))
-						if confirmBtn.Clicked() {
+						if DangerButton(c, "确认并加密", false) {
 							a.fileConfirmModal = false
 							a.executeFileEncrypt()
 						}

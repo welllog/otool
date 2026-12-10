@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -53,28 +54,43 @@ var qrThemeColors = []struct {
 	{Name: "极简炭", Hex: "#334155"},
 }
 
+func validHexColor(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) == 6 {
+		s = "#" + s
+	}
+	if len(s) != 7 || s[0] != '#' {
+		return "", false
+	}
+	for i := 1; i < 7; i++ {
+		ch := s[i]
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return "", false
+		}
+	}
+	return s, true
+}
+
 func (a *App) viewQRCode(c *ui.Context) {
-	t := c.Theme()
+	p := a.palette(c)
 
 	ui.Column(c).Gap(14).Children(func() {
-		// Top Tab Switcher: 解析二维码 vs 生成二维码
-		ui.Row(c).Justify(ui.Center).Children(func() {
+		PageHeader(c, "二维码工具", "本地离线解析与自定义样式二维码生成", func() {
 			ui.Segmented(c, &a.qrTab, "解析二维码", "生成二维码").
-				Label("QR Code Mode").
-				Width(300)
+				Label("QR Code Mode")
 		})
 
 		if a.qrTab == 0 {
-			// ================== DECODE TAB (左右并排紧凑布局) ==================
-			ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+			// ================== DECODE TAB ==================
+			ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 				// Left: Upload & Drop Area
 				ui.Column(c).Grow(1).Basis(0).Children(func() {
-					Card(c, "上传/拖拽二维码图片", IconUpload, nil, func() {
+					Card(c, "二维码图片输入", IconUpload, nil, func() {
 						dropZone := ui.Column(c).
-							Padding(22).
-							Radius(10).
-							Background(t.Surface).
-							Border(1, t.Border).
+							Padding(20).
+							Radius(6).
+							Background(p.SubPanel).
+							Border(1, p.Border).
 							Center().
 							Gap(10).
 							Cursor(ui.CursorPointer)
@@ -84,35 +100,42 @@ func (a *App) viewQRCode(c *ui.Context) {
 							a.triggerQrDecode(files[0])
 						}
 						if dropZone.FileDragOver() {
-							dropZone.Border(2, t.Accent)
+							dropZone.Border(2, p.Accent).Background(p.AccentSoft)
 						}
 
 						dropZone.Children(func() {
-							ui.Icon(c, IconQRCode).Size(36, 36).TextColor(t.Accent)
-							ui.Text(c, "拖拽二维码图片到此处，或点击下方选择").FontSize(13).Bold().TextColor(t.Text)
-							ui.Text(c, "基于 gozxing 工业级纯 Go 引擎，支持倾斜/反色/模糊识别").FontSize(11).TextColor(t.TextMuted)
+							ui.Icon(c, IconQRCode).Size(32, 32).TextColor(p.Accent)
+							ui.Text(c, "拖拽二维码图片至此，或点击下方选择").FontSize(12).Bold().TextColor(p.Text)
+							ui.Text(c, "基于 gozxing 离线引擎，支持倾斜、反色与模糊识别").FontSize(11).TextColor(p.TextMuted)
 
 							if a.qrDecodeFile != "" {
-								ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(6, 0, 0).Children(func() {
-									if a.qrDecodeThumb != nil {
-										ui.Image(c, a.qrDecodeThumb).Size(40, 40).Radius(6)
-									}
-									ui.Column(c).Gap(2).Children(func() {
-										ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-											ui.Icon(c, IconCheck).Size(12, 12).TextColor(ui.Hex("#16a34a"))
-											ui.Text(c, "识别目标").FontSize(10).Bold().TextColor(ui.Hex("#16a34a"))
+								ui.Row(c).
+									Gap(8).
+									AlignItems(ui.Center).
+									Padding(6, 10).
+									Radius(6).
+									Background(p.Panel).
+									Border(1, p.Border).
+									Children(func() {
+										if a.qrDecodeThumb != nil {
+											ui.Image(c, a.qrDecodeThumb).Size(36, 36).Radius(4)
+										}
+										ui.Column(c).Gap(2).Children(func() {
+											ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+												ui.Icon(c, IconCheck).Size(11, 11).TextColor(p.Success)
+												ui.Text(c, "已载入目标").FontSize(10).Bold().TextColor(p.Success)
+											})
+											ui.Text(c, filepath.Base(a.qrDecodeFile)).
+												FontSize(11).
+												Font("monospace").
+												TextColor(p.Text).
+												MaxLines(1)
 										})
-										ui.Text(c, filepath.Base(a.qrDecodeFile)).
-											FontSize(12).
-											Bold().
-											TextColor(t.Text).
-											MaxLines(1)
 									})
-								})
 							}
 
-							ui.Row(c).Padding(6, 0, 0).Children(func() {
-								if ui.Button(c, "浏览二维码图片").Clicked() {
+							ui.Row(c).Padding(4, 0, 0).Children(func() {
+								if ui.Button(c, "选择图片文件").Clicked() {
 									go func() {
 										paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 											Title: "选择二维码图片",
@@ -143,207 +166,176 @@ func (a *App) viewQRCode(c *ui.Context) {
 						if a.qrIsDecoding {
 							ui.Row(c).Center().Padding(36).Gap(8).Children(func() {
 								ui.Spinner(c)
-								ui.Text(c, "gozxing 引擎正在深度解析二维码...").FontSize(12).TextColor(t.Accent)
+								ui.Text(c, "正在解析二维码...").FontSize(12).TextColor(p.AccentText)
 							})
 						} else {
 							ui.TextArea(c, &a.qrDecodeText).
 								ReadOnly(true).
-								Placeholder("解析出的二维码文本内容将在此处显示...").
+								Placeholder("解析出的二维码文本内容将在此显示...").
 								Height(160).
 								Font("monospace")
 						}
 					})
 				})
 			})
-
 		} else {
-			// ================== ENCODE TAB (左右对开紧凑布局) ==================
-			ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+			// ================== ENCODE TAB ==================
+			ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 				// LEFT COLUMN: Controls & Options (Grow 3)
 				ui.Column(c).Grow(3).Basis(0).Gap(14).Children(func() {
-					Card(c, "二维码生成参数", IconQRCode, nil, func() {
+					Card(c, "生成参数配置", IconQRCode, nil, func() {
 						ui.Column(c).Gap(12).Children(func() {
 							// 1. Text input
-							SectionHeader(c, "二维码文本 / 链接 (Content)", ui.Hex("#2563eb"))
-							ui.TextArea(c, &a.qrEncodeText).
-								Placeholder("在此输入要生成二维码的文本、网址链接或任意字符串...").
-								Height(70)
+							ui.Column(c).Gap(6).Children(func() {
+								SectionLabel(c, "内容文本 / 链接")
+								ui.TextArea(c, &a.qrEncodeText).
+									Placeholder("在此输入要生成二维码的文本、网址链接或任意字符串...").
+									Height(70).
+									Font("monospace")
+							})
 
 							// 2. Row: Shape Style & Export Format
 							ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 								// Visual Style
 								ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
-									SectionHeader(c, "视觉样式 (Shape Style)", ui.Hex("#2563eb"))
-									ui.Row(c).Gap(6).Wrap().Children(func() {
+									SectionLabel(c, "码点样式")
+									ui.Row(c).Gap(5).Wrap().Children(func() {
 										for _, opt := range qrStyleOptions {
 											o := opt
-											selected := a.qrStyle == o.Value
-											btn := ui.Row(c).
-												Padding(5, 10).
-												Radius(6).
-												Border(1, t.Border).
-												Cursor(ui.CursorPointer)
-
-											if selected {
-												btn.Background(ui.Hex("#2563eb")).Border(1, ui.Hex("#2563eb"))
-											} else {
-												btn.Background(t.Surface)
-											}
-
-											if btn.Clicked() {
+											if OptionChip(c, o.Name, a.qrStyle == o.Value, false) {
 												a.qrStyle = o.Value
 											}
-
-											btn.Children(func() {
-												textColor := t.Text
-												if selected {
-													textColor = ui.RGB(255, 255, 255)
-												}
-												ui.Text(c, o.Name).FontSize(11).Bold().TextColor(textColor)
-											})
 										}
 									})
 								})
 
 								// Export Format
 								ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
-									SectionHeader(c, "导出格式 (Format)", ui.Hex("#2563eb"))
-									ui.Row(c).Gap(6).Wrap().Children(func() {
+									SectionLabel(c, "导出格式")
+									ui.Row(c).Gap(5).Wrap().Children(func() {
 										for _, opt := range qrFormatOptions {
 											o := opt
-											selected := a.qrFormat == o.Value
-											btn := ui.Row(c).
-												Padding(5, 10).
-												Radius(6).
-												Border(1, t.Border).
-												Cursor(ui.CursorPointer)
-
-											if selected {
-												btn.Background(ui.Hex("#2563eb")).Border(1, ui.Hex("#2563eb"))
-											} else {
-												btn.Background(t.Surface)
-											}
-
-											if btn.Clicked() {
+											if OptionChip(c, o.Name, a.qrFormat == o.Value, false) {
 												a.qrFormat = o.Value
 											}
+										}
+									})
+								})
+							})
 
-											btn.Children(func() {
-												textColor := t.Text
-												if selected {
-													textColor = ui.RGB(255, 255, 255)
-												}
-												ui.Text(c, o.Name).FontSize(11).Bold().TextColor(textColor)
+							// 3. Foreground Theme Color Selector
+							ui.Column(c).Gap(6).Children(func() {
+								SectionLabel(c, "前景色")
+								normFg, fgValid := validHexColor(a.qrFgColor)
+								ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+									for _, col := range qrThemeColors {
+										cl := col
+										isSelected := fgValid && strings.EqualFold(normFg, cl.Hex)
+										pill := ui.ButtonBase(c).
+											Radius(6).
+											Gap(6).
+											AlignItems(ui.Center).
+											Cursor(ui.CursorPointer)
+
+										switch {
+										case isSelected:
+											pill.Padding(3, 8).Background(p.AccentSoft).Border(2, p.Accent)
+										case pill.Hovered():
+											pill.Padding(4, 9).Background(p.SurfaceHover).Border(1, p.BorderStrong)
+										default:
+											pill.Padding(4, 9).Background(p.SubPanel).Border(1, p.BorderStrong)
+										}
+
+										if pill.Clicked() {
+											a.qrFgColor = cl.Hex
+										}
+
+										pill.Children(func() {
+											// White circular ring around the swatch keeps dark QR colors
+											// clearly separated from both Light and Dark pill surfaces.
+											ui.Box(c).
+												Padding(2).
+												Radius(9).
+												Background(ui.Hex("#ffffff")).
+												Border(1, p.BorderStrong).
+												Children(func() {
+													ui.Box(c).
+														Size(12, 12).
+														Radius(6).
+														Background(ui.Hex(cl.Hex))
+												})
+
+											txtColor := p.Text
+											if isSelected {
+												txtColor = p.AccentText
+											}
+											ui.Text(c, cl.Name).FontSize(11).Bold().TextColor(txtColor)
+										})
+									}
+
+									// Custom Hex input with live foreground swatch
+									ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+										ui.Text(c, "HEX:").FontSize(11).Font("monospace").TextColor(p.TextMuted)
+										previewColor := p.SubPanel
+										if fgValid {
+											previewColor = ui.Hex(normFg)
+										}
+										ui.Box(c).
+											Padding(2).
+											Radius(9).
+											Background(ui.Hex("#ffffff")).
+											Border(1, p.BorderStrong).
+											Children(func() {
+												ui.Box(c).
+													Size(12, 12).
+													Radius(6).
+													Background(previewColor)
 											})
+										hexInput := ui.TextInput(c, &a.qrFgColor).Width(84).Placeholder("#000000").Font("monospace")
+										if strings.TrimSpace(a.qrFgColor) != "" && !fgValid {
+											hexInput.Border(1, p.Danger).TextColor(p.Danger)
 										}
 									})
 								})
 							})
 
-							// 3. Foreground Theme Color Selector (前景色主题选择)
-							SectionHeader(c, "前景色主题 (Theme Color)", ui.Hex("#2563eb"))
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-								for _, col := range qrThemeColors {
-									cl := col
-									isSelected := strings.EqualFold(a.qrFgColor, cl.Hex)
-									pill := ui.Row(c).
-										Padding(4, 9).
-										Radius(6).
-										Border(1, t.Border).
-										Gap(6).
-										AlignItems(ui.Center).
-										Cursor(ui.CursorPointer)
-
-									if isSelected {
-										pill.Background(ui.Hex("#eff6ff")).Border(1.5, ui.Hex("#2563eb"))
-									} else {
-										pill.Background(t.Surface).Border(1, t.Border)
-									}
-
-									if pill.Clicked() {
-										a.qrFgColor = cl.Hex
-									}
-
-									pill.Children(func() {
-										// Color dot indicator
-										ui.Row(c).
-											Size(10, 10).
-											Radius(5).
-											Background(ui.Hex(cl.Hex)).
-											Border(1, ui.Hex("#cbd5e1"))
-
-										txtColor := t.Text
-										if isSelected {
-											txtColor = ui.Hex("#1d4ed8")
-										}
-										ui.Text(c, cl.Name).FontSize(11).Bold().TextColor(txtColor)
-									})
-								}
-
-								// Custom Hex input
-								ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, "自定义:").FontSize(11).TextColor(t.TextMuted)
-									ui.TextInput(c, &a.qrFgColor).Width(78).Placeholder("#000000")
-								})
-							})
-
-							// 4. Row: Error Correction Level & Center Logo (并排两列，布局对称舒展)
+							// 4. Row: Error Correction Level & Center Logo
 							ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 								// Error Correction
 								ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
-									SectionHeader(c, "容错率等级 (Recovery Level)", ui.Hex("#2563eb"))
+									SectionLabel(c, "容错等级")
 									hasLogo := a.qrLogoPath != ""
 									ui.Row(c).Gap(4).Wrap().Children(func() {
 										for _, opt := range qrRecoverOptions {
 											o := opt
 											selected := a.qrRecover == o.Value
 											if hasLogo {
-												selected = (o.Value == 3) // 强制 H
+												selected = (o.Value == 3)
 											}
-											btn := ui.Row(c).
-												Padding(4, 8).
-												Radius(6).
-												Border(1, t.Border).
-												Cursor(ui.CursorPointer)
-
-											if selected {
-												btn.Background(ui.Hex("#2563eb")).Border(1, ui.Hex("#2563eb"))
-											} else {
-												btn.Background(t.Surface)
-											}
-
-											if !hasLogo && btn.Clicked() {
+											if OptionChip(c, o.Name, selected, hasLogo) {
 												a.qrRecover = o.Value
 											}
-
-											btn.Children(func() {
-												textColor := t.Text
-												if selected {
-													textColor = ui.RGB(255, 255, 255)
-												}
-												ui.Text(c, o.Name).FontSize(10).Bold().TextColor(textColor)
-											})
 										}
 									})
 									if hasLogo {
 										ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(2, 0, 0).Children(func() {
-											ui.Icon(c, IconCheck).Size(11, 11).TextColor(ui.Hex("#16a34a"))
-											ui.Text(c, "已自动锁定最高容错率 H(30%)").
+											ui.Icon(c, IconCheck).Size(11, 11).TextColor(p.Success)
+											ui.Text(c, "已自动锁定最高容错 H(30%)").
 												FontSize(10).
-												TextColor(ui.Hex("#16a34a"))
+												TextColor(p.Success)
 										})
 									}
 								})
 
-								// Center Logo (单层精致按钮，支持点击选择与文件拖拽)
+								// Center Logo
 								ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
-									SectionHeader(c, "中心 Logo 图标 (可选)", ui.Hex("#2563eb"))
+									SectionLabel(c, "中心 Logo (可选)")
 									if a.qrLogoPath == "" {
-										btn := ui.Row(c).
-											Padding(7, 14).
+										btn := ui.ButtonBase(c).
+											Padding(7, 12).
 											Radius(6).
-											Background(t.Surface).
-											Border(1, t.Border).
+											Background(p.SubPanel).
+											Border(1, p.Border).
 											AlignItems(ui.Center).
 											Justify(ui.Center).
 											Gap(6).
@@ -353,9 +345,9 @@ func (a *App) viewQRCode(c *ui.Context) {
 											a.setQRLogo(files[0])
 										}
 										if btn.FileDragOver() {
-											btn.Border(2, ui.Hex("#2563eb")).Background(ui.Hex("#eff6ff"))
+											btn.Border(2, p.Accent).Background(p.AccentSoft)
 										} else if btn.Hovered() {
-											btn.Border(1, t.Accent)
+											btn.Border(1, p.BorderStrong).Background(p.SurfaceHover)
 										}
 
 										if btn.Clicked() {
@@ -373,16 +365,15 @@ func (a *App) viewQRCode(c *ui.Context) {
 										}
 
 										btn.Children(func() {
-											ui.Icon(c, IconUpload).Size(14, 14).TextColor(t.Accent)
-											ui.Text(c, "点击或拖拽 Logo 图片").FontSize(11).Bold().TextColor(t.Text)
+											ui.Icon(c, IconUpload).Size(13, 13).TextColor(p.TextSecondary)
+											ui.Text(c, "点击或拖拽 Logo 图片").FontSize(11).TextColor(p.Text)
 										})
 									} else {
-										// Show Selected Logo info (已选状态下同样支持直接拖拽新图片进行替换)
 										card := ui.Row(c).
 											Padding(5, 10).
 											Radius(6).
-											Background(t.Surface).
-											Border(1, t.Border).
+											Background(p.SubPanel).
+											Border(1, p.Border).
 											AlignItems(ui.Center).
 											Gap(8)
 
@@ -390,112 +381,101 @@ func (a *App) viewQRCode(c *ui.Context) {
 											a.setQRLogo(files[0])
 										}
 										if card.FileDragOver() {
-											card.Border(2, ui.Hex("#2563eb")).Background(ui.Hex("#eff6ff"))
+											card.Border(2, p.Accent).Background(p.AccentSoft)
 										}
 
 										card.Children(func() {
-											// Left area: Thumb + File name (支持超长文本安全截断，不挤压右侧)
 											ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 												if a.qrLogoThumb != nil {
 													ui.Image(c, a.qrLogoThumb).Size(22, 22).Radius(4).Shrink(0)
 												}
 												ui.Text(c, filepath.Base(a.qrLogoPath)).
 													FontSize(11).
-													Bold().
-													TextColor(t.Text).
+													Font("monospace").
+													TextColor(p.Text).
 													MaxLines(1).
 													SingleLine().
 													Grow(1).
 													Shrink(1)
 											})
 
-											// Right area: Compact remove button (紧凑型操作胶囊，彻底消除高度与宽度溢出)
-											rmBtn := ui.Row(c).
+											rmBtn := ui.ButtonBase(c).
 												Padding(3, 7).
 												Radius(4).
-												Background(ui.Hex("#fee2e2")).
-												Border(1, ui.Hex("#fca5a5")).
+												Background(p.DangerSoft).
+												Border(1, p.DangerBorder).
 												Cursor(ui.CursorPointer).
 												Shrink(0)
 
 											if rmBtn.Hovered() {
-												rmBtn.Background(ui.Hex("#fecaca"))
+												rmBtn.Border(1, p.Danger)
 											}
 											if rmBtn.Clicked() {
 												a.qrLogoPath = ""
 												a.qrLogoThumb = nil
 											}
 											rmBtn.Children(func() {
-												ui.Text(c, "移除").FontSize(10).Bold().TextColor(ui.Hex("#dc2626"))
+												ui.Text(c, "移除").FontSize(10).Bold().TextColor(p.Danger)
 											})
 										})
 									}
 								})
 							})
 
-							// 5. Output Size (独立整行展开，宽敞从容，彻底根治加号截断与文字换行)
-							SectionHeader(c, "输出尺寸 (Size)", ui.Hex("#2563eb"))
-							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-								ui.NumberInput(c, &a.qrSize, 64, 1024, 32).Width(130)
+							// 5. Output Size
+							ui.Column(c).Gap(6).Children(func() {
+								SectionLabel(c, "输出尺寸")
+								ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+									ui.NumberInput(c, &a.qrSize, 64, 1024, 32).Width(124)
 
-								ui.Text(c, "常用尺寸:").FontSize(11).TextColor(t.TextMuted)
-								for _, sz := range []float64{256, 512, 1024} {
-									s := sz
-									szSelected := a.qrSize == s
-									p := ui.Row(c).Padding(3, 8).Radius(4).Border(1, t.Border).Cursor(ui.CursorPointer)
-									if szSelected {
-										p.Background(ui.Hex("#2563eb")).Border(1, ui.Hex("#2563eb"))
-									} else {
-										p.Background(t.Surface)
-									}
-									if p.Clicked() {
-										a.qrSize = s
-									}
-									p.Children(func() {
-										color := t.Text
-										if szSelected {
-											color = ui.RGB(255, 255, 255)
+									ui.Text(c, "常用:").FontSize(11).TextColor(p.TextMuted)
+									for _, sz := range []float64{256, 512, 1024} {
+										s := sz
+										if OptionChip(c, fmt.Sprintf("%.0f px", s), a.qrSize == s, false) {
+											a.qrSize = s
 										}
-										ui.Textf(c, "%.0f px", s).FontSize(11).Bold().TextColor(color)
-									})
-								}
-							})
-
-							// 5. Save Path & Generate Action
-							SectionHeader(c, "保存目录", ui.Hex("#2563eb"))
-							ui.Row(c).
-								Padding(6, 12).
-								Radius(6).
-								Background(t.Surface).
-								Border(1, t.Border).
-								AlignItems(ui.Center).
-								Justify(ui.SpaceBetween).
-								Children(func() {
-									displayPath := a.qrSavePath
-									if displayPath == "" {
-										displayPath = "未设置保存目录 (仅在界面中预览)"
-									}
-									ui.Text(c, displayPath).FontSize(11).TextColor(t.Text).MaxLines(1).Grow(1)
-
-									if ui.Button(c, "更改保存目录").Clicked() {
-										go func() {
-											paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-												Title:     "选择二维码图片保存目录",
-												Directory: true,
-											})
-											if err == nil && len(paths) > 0 {
-												a.update(func() {
-													a.qrSavePath = paths[0]
-												})
-											}
-										}()
 									}
 								})
+							})
 
-							ui.Row(c).Justify(ui.Center).Padding(4, 0, 0).Children(func() {
-								btn := ui.PrimaryButton(c, "立即生成二维码").
-									Width(220).
-									Height(36).
+							// 6. Save Path & Generate Action
+							ui.Column(c).Gap(6).Children(func() {
+								SectionLabel(c, "保存目录")
+								ui.Row(c).
+									Padding(7, 12).
+									Radius(6).
+									Background(p.SubPanel).
+									Border(1, p.Border).
+									AlignItems(ui.Center).
+									Justify(ui.SpaceBetween).
+									Gap(8).
+									Children(func() {
+										displayPath := a.qrSavePath
+										if displayPath == "" {
+											displayPath = "未设置保存目录 (仅在界面中预览)"
+										}
+										ui.Text(c, displayPath).FontSize(11).Font("monospace").TextColor(p.Text).MaxLines(1).Grow(1).MinWidth(0)
+
+										if ui.Button(c, "更改目录").Clicked() {
+											go func() {
+												paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+													Title:     "选择二维码图片保存目录",
+													Directory: true,
+												})
+												if err == nil && len(paths) > 0 {
+													a.update(func() {
+														a.qrSavePath = paths[0]
+													})
+												}
+											}()
+										}
+									})
+							})
+
+							ui.Row(c).Justify(ui.End).Padding(4, 0, 0).Children(func() {
+								btn := ui.PrimaryButton(c, "生成二维码").
+									Width(160).
+									Height(34).
 									Disabled(strings.TrimSpace(a.qrEncodeText) == "")
 
 								if btn.Clicked() {
@@ -508,36 +488,46 @@ func (a *App) viewQRCode(c *ui.Context) {
 
 				// RIGHT COLUMN: Preview Card (Grow 2)
 				ui.Column(c).Grow(2).Basis(0).Children(func() {
-					Card(c, "二维码实时预览", IconQRCode, func() {
+					Card(c, "实时预览", IconQRCode, func() {
 						if a.qrLastSavedName != "" {
-							PillBadge(c, strings.ToUpper(a.qrFormat))
+							StatusBadge(c, strings.ToUpper(a.qrFormat), BadgeAccent)
 						}
 					}, func() {
 						ui.Column(c).
 							Center().
-							Padding(16).
+							Padding(12).
 							Gap(12).
 							Children(func() {
 								if a.qrPreviewBitmap != nil {
-									ui.Image(c, a.qrPreviewBitmap).Size(190, 190).Radius(8)
+									// Keep a crisp light quiet zone behind the QR bitmap so
+									// dark foreground codes remain cleanly scannable in Dark mode.
+									ui.Box(c).
+										Padding(10).
+										Radius(6).
+										Background(ui.Hex("#ffffff")).
+										Border(1, p.Border).
+										Children(func() {
+											ui.Image(c, a.qrPreviewBitmap).Size(188, 188).Radius(4)
+										})
 
 									if a.qrLastSavedName != "" && a.qrSavePath != "" {
 										ui.Column(c).Center().Gap(4).Children(func() {
 											ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-												ui.Icon(c, IconCheck).Size(12, 12).TextColor(ui.Hex("#16a34a"))
-												ui.Text(c, "已成功保存到本地").FontSize(11).Bold().TextColor(ui.Hex("#16a34a"))
+												ui.Icon(c, IconCheck).Size(12, 12).TextColor(p.Success)
+												ui.Text(c, "已保存到本地").FontSize(11).Bold().TextColor(p.Success)
 											})
 											ui.Text(c, filepath.Join(a.qrSavePath, a.qrLastSavedName)).
 												FontSize(10).
-												TextColor(t.TextMuted).
+												Font("monospace").
+												TextColor(p.TextMuted).
 												MaxLines(2)
 										})
 									}
 								} else {
-									ui.Column(c).Center().Padding(40, 20).Gap(8).Children(func() {
-										ui.Icon(c, IconQRCode).Size(48, 48).TextColor(t.TextMuted)
-										ui.Text(c, "输入内容后点击“立即生成”").FontSize(12).Bold().TextColor(t.TextMuted)
-										ui.Text(c, "支持圆点/圆角/多彩主题/Logo与SVG").FontSize(10).TextColor(t.TextMuted)
+									ui.Column(c).Center().Padding(40, 16).Gap(8).Children(func() {
+										ui.Icon(c, IconQRCode).Size(40, 40).TextColor(p.TextMuted)
+										ui.Text(c, "输入内容后点击“生成二维码”").FontSize(12).Bold().TextColor(p.TextSecondary)
+										ui.Text(c, "支持圆点、圆角、自定义色值、中心 Logo 与 SVG 导出").FontSize(11).TextColor(p.TextMuted)
 									})
 								}
 							})

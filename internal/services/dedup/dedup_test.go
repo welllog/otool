@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/welllog/otool/internal/storage"
 	"image"
 	"image/color"
 	"image/draw"
@@ -14,6 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/welllog/otool/internal/storage"
 )
 
 // TestMain isolates HOME/XDG_CACHE_HOME so scans that persist the fingerprint

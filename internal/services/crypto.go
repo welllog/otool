@@ -14,11 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/welllog/golib/cryptz"
 	"github.com/welllog/golib/hashz"
-	"github.com/welllog/golib/randz"
 	"github.com/welllog/golib/strz"
 )
 
@@ -178,140 +176,84 @@ func (s *CryptoService) Lower(in string) string {
 	return strings.ToLower(in)
 }
 
-func makeTempPath(pathName, suffix string) string {
-	dir := filepath.Dir(pathName)
+func transformFileAtomic(pathName, suffix string, totalDelta int64, onProgress func(percent int64), streamFn func(dst io.Writer, src io.Reader) error) error {
 	baseName := filepath.Base(pathName)
-	// Try creating temp file in the same directory first to guarantee atomic rename
-	tmp := filepath.Join(dir, fmt.Sprintf(".otool_tmp_%s_%d_%s%s", baseName, time.Now().UnixNano(), randz.String(8), suffix))
-	if f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0666); err == nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return tmp
-	}
-	// Fallback to system temp directory
-	return filepath.Join(os.TempDir(), fmt.Sprintf("otool_%s_%d_%s%s", baseName, time.Now().UnixNano(), randz.String(8), suffix))
-}
 
-func replaceFile(srcTemp, destTarget string) error {
-	// 1. Try atomic rename
-	if err := os.Rename(srcTemp, destTarget); err == nil {
-		return nil
-	}
-
-	// 2. Fallback: Copy content if crossing filesystems / partition boundaries
-	sf, err := os.Open(srcTemp)
+	fileInfo, err := os.Stat(pathName)
 	if err != nil {
-		return err
+		return fmt.Errorf("获取文件 %s 信息失败: %w", baseName, err)
 	}
-	defer sf.Close()
 
-	df, err := os.OpenFile(destTarget, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0666)
+	r, err := os.Open(pathName)
 	if err != nil {
-		return err
+		return fmt.Errorf("打开 %s 失败: %w", baseName, err)
 	}
-	defer df.Close()
+	defer r.Close()
 
-	if _, err := io.Copy(df, sf); err != nil {
+	// Always create the temp file in the target directory so os.Rename is
+	// atomic on the same filesystem. Never fall back to in-place O_TRUNC,
+	// which would destroy the original file if writing fails midway.
+	w, err := os.CreateTemp(filepath.Dir(pathName), ".otool_tmp_*"+suffix)
+	if err != nil {
+		return fmt.Errorf("在目标目录创建临时文件失败: %w", err)
+	}
+	savePathName := w.Name()
+	succeeded := false
+	defer func() {
+		if !succeeded {
+			_ = w.Close()
+			_ = os.Remove(savePathName)
+		}
+	}()
+
+	pw := &progressWriter{
+		total:      fileInfo.Size() + totalDelta,
+		onProgress: onProgress,
+	}
+	dst := io.MultiWriter(w, pw)
+
+	if err := streamFn(dst, r); err != nil {
 		return err
 	}
-	_ = sf.Close()
-	_ = df.Close()
-	_ = os.Remove(srcTemp)
+
+	if err := w.Sync(); err != nil {
+		return fmt.Errorf("落盘临时文件失败: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("关闭临时文件失败: %w", err)
+	}
+	_ = r.Close()
+	_ = os.Chmod(savePathName, fileInfo.Mode().Perm())
+
+	if err := os.Rename(savePathName, pathName); err != nil {
+		return fmt.Errorf("原子替换原文件失败: %w", err)
+	}
+	succeeded = true
+
+	if onProgress != nil {
+		onProgress(100)
+	}
 	return nil
 }
 
 func (s *CryptoService) EncryptFile(pathName, secret string, onProgress func(percent int64)) error {
 	baseName := filepath.Base(pathName)
-	savePathName := makeTempPath(pathName, ".enc")
-
-	fileInfo, err := os.Stat(pathName)
-	if err != nil {
-		return fmt.Errorf("获取文件 %s 信息失败: %w", baseName, err)
-	}
-
-	r, err := os.Open(pathName)
-	if err != nil {
-		return fmt.Errorf("打开 %s 失败: %w", baseName, err)
-	}
-	defer r.Close()
-
-	w, err := os.OpenFile(savePathName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0666)
-	if err != nil {
-		return fmt.Errorf("创建临时文件失败: %w", err)
-	}
-	defer func() {
-		_ = w.Close()
-		_ = os.Remove(savePathName)
-	}()
-
-	pw := &progressWriter{
-		total:      fileInfo.Size() + 16,
-		onProgress: onProgress,
-	}
-	dst := io.MultiWriter(w, pw)
-
-	if err := cryptz.EncryptStreamTo(dst, r, secret); err != nil {
-		return fmt.Errorf("加密 %s 失败: %w", baseName, err)
-	}
-
-	_ = r.Close()
-	_ = w.Close()
-
-	if err := replaceFile(savePathName, pathName); err != nil {
-		return fmt.Errorf("加密替换原文件失败: %w", err)
-	}
-
-	if onProgress != nil {
-		onProgress(100)
-	}
-	return nil
+	return transformFileAtomic(pathName, ".enc", 16, onProgress, func(dst io.Writer, src io.Reader) error {
+		if err := cryptz.EncryptStreamTo(dst, src, secret); err != nil {
+			return fmt.Errorf("加密 %s 失败: %w", baseName, err)
+		}
+		return nil
+	})
 }
 
 func (s *CryptoService) DecryptFile(pathName, secret string, onProgress func(percent int64)) error {
 	baseName := filepath.Base(pathName)
-	savePathName := makeTempPath(pathName, ".dec")
-
-	fileInfo, err := os.Stat(pathName)
-	if err != nil {
-		return fmt.Errorf("获取文件 %s 信息失败: %w", baseName, err)
-	}
-
-	r, err := os.Open(pathName)
-	if err != nil {
-		return fmt.Errorf("打开 %s 失败: %w", baseName, err)
-	}
-	defer r.Close()
-
-	w, err := os.OpenFile(savePathName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0666)
-	if err != nil {
-		return fmt.Errorf("创建临时文件失败: %w", err)
-	}
-	defer func() {
-		_ = w.Close()
-		_ = os.Remove(savePathName)
-	}()
-
-	pw := &progressWriter{
-		total:      fileInfo.Size() - 16,
-		onProgress: onProgress,
-	}
-	dst := io.MultiWriter(w, pw)
-
-	if err := cryptz.DecryptStreamTo(dst, r, secret); err != nil {
-		return fmt.Errorf("解密 %s 失败: %w", baseName, err)
-	}
-
-	_ = r.Close()
-	_ = w.Close()
-
-	if err := replaceFile(savePathName, pathName); err != nil {
-		return fmt.Errorf("解密替换原文件失败: %w", err)
-	}
-
-	if onProgress != nil {
-		onProgress(100)
-	}
-	return nil
+	return transformFileAtomic(pathName, ".dec", -16, onProgress, func(dst io.Writer, src io.Reader) error {
+		if err := cryptz.DecryptStreamTo(dst, src, secret); err != nil {
+			return fmt.Errorf("解密 %s 失败: %w", baseName, err)
+		}
+		return nil
+	})
 }
 
 func (s *CryptoService) Md5File(pathName string) (string, error) {
@@ -397,4 +339,3 @@ func (s *CryptoService) Sha512File(pathName string) (string, error) {
 	}
 	return strz.UnsafeString(b), nil
 }
-

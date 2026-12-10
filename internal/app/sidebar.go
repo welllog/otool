@@ -19,58 +19,77 @@ var navItems = []NavItem{
 	{ID: PageDedup, Title: "照片去重", Icon: IconDedup},
 }
 
+var themeOptions = []struct {
+	Mode  ThemeMode
+	Label string
+	Icon  *ui.SVG
+}{
+	{Mode: ThemeModeSystem, Label: "自动", Icon: IconMonitor},
+	{Mode: ThemeModeLight, Label: "浅色", Icon: IconSun},
+	{Mode: ThemeModeDark, Label: "暗黑", Icon: IconMoon},
+}
+
 func (a *App) sidebar(c *ui.Context) {
-	t := c.Theme()
+	p := a.palette(c)
 
 	ui.Column(c).
-		Width(220).
+		Width(208).
 		Shrink(0).
-		Background(t.Surface).
-		Border(0, t.Border).
+		Background(p.Sidebar).
+		BorderWidth(0, 1, 0, 0).
+		BorderColor(p.Border).
 		Padding(16, 12).
 		Justify(ui.SpaceBetween).
 		Children(func() {
-			// Top: Brand & Menu
-			ui.Column(c).Gap(18).Children(func() {
+			// Top: Brand & Module Navigation
+			ui.Column(c).Gap(20).Children(func() {
 				// Brand Header
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(4, 8).Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(4, 6).Children(func() {
 					ui.Box(c).
-						Size(32, 32).
-						Radius(8).
-						Background(ui.Hex("#2563eb")).
+						Size(28, 28).
+						Radius(6).
+						Background(p.Accent).
 						Center().
 						Children(func() {
-							ui.Icon(c, IconLogo).Size(18, 18).TextColor(ui.RGB(255, 255, 255))
+							ui.Icon(c, IconLogo).Size(15, 15).TextColor(p.OnAccent)
 						})
 
 					ui.Column(c).Gap(1).Children(func() {
-						ui.Text(c, "OTOOL").FontSize(16).Bold().TextColor(t.Text)
-						ui.Text(c, "工具箱").FontSize(10).TextColor(t.TextMuted)
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "OTOOL").FontSize(14).Bold().Font("monospace").TextColor(p.Text)
+							ui.Text(c, "v0.3.0").FontSize(10).Font("monospace").TextColor(p.TextMuted)
+						})
+						ui.Text(c, "工程工具箱").FontSize(10).TextColor(p.TextMuted)
 					})
 				})
 
 				// Menu Items
-				ui.Column(c).Gap(4).Children(func() {
+				ui.Column(c).Gap(3).Children(func() {
 					ui.Text(c, "功能模块").
 						FontSize(10).
 						Bold().
-						TextColor(t.TextMuted).
-						Padding(4, 10, 4)
+						TextColor(p.TextMuted).
+						Padding(2, 8, 6, 8)
 
 					for _, item := range navItems {
 						it := item
 						active := a.currentPage == it.ID
 
-						btn := ui.Row(c).
-							Padding(9, 12).
-							Radius(8).
-							Gap(10).
+						btn := ui.ButtonBase(c).
+							Padding(8, 10).
+							Radius(6).
+							Gap(9).
 							AlignItems(ui.Center).
+							Justify(ui.Start).
 							Cursor(ui.CursorPointer)
 
-						if active {
-							btn.Background(ui.Hex("#2563eb")).
-								Shadow(0, 4, 12, 0, ui.RGBA(37, 99, 235, 0.25))
+						switch {
+						case active:
+							btn.Background(p.AccentSoft).Border(1, p.AccentBorder)
+						case btn.Hovered():
+							btn.Background(p.SurfaceHover).Border(1, ui.Transparent)
+						default:
+							btn.Border(1, ui.Transparent)
 						}
 
 						if btn.Clicked() {
@@ -78,23 +97,89 @@ func (a *App) sidebar(c *ui.Context) {
 						}
 
 						btn.Children(func() {
-							iconColor := t.TextMuted
-							textColor := t.Text
+							barColor := ui.Transparent
+							iconColor := p.TextMuted
+							textColor := p.TextSecondary
 							if active {
-								iconColor = ui.RGB(255, 255, 255)
-								textColor = ui.RGB(255, 255, 255)
+								barColor = p.Accent
+								iconColor = p.Accent
+								textColor = p.AccentText
 							}
-							ui.Icon(c, it.Icon).Size(16, 16).TextColor(iconColor)
-							ui.Text(c, it.Title).FontSize(13).Bold().TextColor(textColor)
+							ui.Box(c).Size(2, 14).Radius(1).Background(barColor)
+							ui.Icon(c, it.Icon).Size(15, 15).TextColor(iconColor)
+							ui.Text(c, it.Title).FontSize(12).Bold().TextColor(textColor)
 						})
 					}
 				})
 			})
 
-			// Bottom: Footer status / version
-			ui.Column(c).Gap(4).Padding(4, 8).Children(func() {
-				ui.Text(c, "v0.3.0 • Native GPU").FontSize(11).Bold().TextColor(t.TextMuted)
-				ui.Text(c, "Pure Go • egoist/mygo").FontSize(10).TextColor(t.TextMuted)
+			// Bottom: Appearance Switcher & Runtime Info
+			ui.Column(c).Gap(10).Children(func() {
+				// Theme Switcher (System / Light / Dark)
+				ui.Column(c).
+					Gap(6).
+					Padding(10, 0, 0, 0).
+					BorderWidth(1, 0, 0, 0).
+					BorderColor(p.Divider).
+					Children(func() {
+						ui.Text(c, "界面外观").FontSize(10).Bold().TextColor(p.TextMuted).Padding(0, 4)
+
+						ui.Row(c).
+							Padding(3).
+							Radius(7).
+							Background(p.Panel).
+							Border(1, p.Border).
+							Gap(2).
+							Children(func() {
+								for _, opt := range themeOptions {
+									o := opt
+									selected := a.themeMode == o.Mode
+
+									seg := ui.ButtonBase(c).
+										Grow(1).
+										Basis(0).
+										Padding(5, 4).
+										Radius(5).
+										Gap(4).
+										AlignItems(ui.Center).
+										Justify(ui.Center).
+										Cursor(ui.CursorPointer)
+
+									switch {
+									case selected:
+										seg.Background(p.AccentSoft).Border(1, p.AccentBorder)
+									case seg.Hovered():
+										seg.Background(p.SurfaceHover).Border(1, ui.Transparent)
+									default:
+										seg.Border(1, ui.Transparent)
+									}
+
+									if seg.Clicked() {
+										a.setThemeMode(c, o.Mode)
+									}
+
+									seg.Children(func() {
+										fg := p.TextMuted
+										if selected {
+											fg = p.AccentText
+										}
+										ui.Icon(c, o.Icon).Size(11, 11).TextColor(fg)
+										ui.Text(c, o.Label).FontSize(10).Bold().TextColor(fg)
+									})
+								}
+							})
+					})
+
+				// Subtle Technical Footer
+				fp := a.palette(c)
+				ui.Column(c).Gap(2).Padding(2, 4).Children(func() {
+					modeLabel := "LIGHT"
+					if a.isDark {
+						modeLabel = "DARK"
+					}
+					ui.Text(c, "v0.3.0 · "+modeLabel).FontSize(10).Font("monospace").TextColor(fp.TextMuted)
+					ui.Text(c, "Pure Go · Native GPU").FontSize(10).Font("monospace").TextColor(fp.TextMuted)
+				})
 			})
 		})
 }

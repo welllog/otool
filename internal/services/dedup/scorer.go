@@ -175,7 +175,9 @@ func evaluateAndScoreGroup(group *DuplicateGroup, preserveSelection bool) {
 		maxDistInGroup := 0
 		for _, p := range group.Photos {
 			if p.ID != bestPick.ID {
-				d, _ := ArePhotosVisuallySimilar(bestPick, p, 64)
+				distP := HammingDistance(bestPick.PHash, p.PHash)
+				distD := HammingDistance(bestPick.DHash, p.DHash)
+				d := int(0.6*float64(distP) + 0.4*float64(distD) + 0.5)
 				if d > maxDistInGroup {
 					maxDistInGroup = d
 				}

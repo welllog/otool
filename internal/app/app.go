@@ -30,8 +30,11 @@ type App struct {
 	win        *mygo.Window
 	toastQueue []string
 
-	// Active navigation page
+	// Active navigation page & theme mode
 	currentPage int
+	themeMode   ThemeMode
+	isDark      bool
+	systemDark  bool
 
 	// Services
 	cryptoSrv *services.CryptoService
@@ -210,6 +213,7 @@ func NewApp() *App {
 
 	return &App{
 		currentPage: PageText,
+		themeMode:   parseThemeMode(storage.LoadThemeMode()),
 		cryptoSrv:   services.NewCryptoService(),
 
 		// Text defaults
@@ -268,6 +272,9 @@ func (a *App) setFolderSrc(src string) {
 
 func (a *App) SetWindow(win *mygo.Window) {
 	a.win = win
+	if win != nil {
+		mygo.Theme.SetSource(a.themeMode.mygoSource())
+	}
 }
 
 func (a *App) update(fn func()) {
@@ -315,7 +322,7 @@ func (a *App) View(c *ui.Context) {
 		defer a.stateMu.Unlock()
 	}
 
-	t := c.Theme()
+	a.applyTheme(c)
 
 	// Flush queued toasts from background tasks
 	a.toastMu.Lock()
@@ -333,16 +340,16 @@ func (a *App) View(c *ui.Context) {
 			// 1. Sidebar Navigation
 			a.sidebar(c)
 
-			// 2. Main Content Area
+			// 2. Main Content Area (re-read palette after sidebar so a theme click applies on the same frame)
 			ui.Column(c).
 				Grow(1).
 				MinWidth(0).
-				Background(t.Background).
+				Background(a.palette(c).Canvas).
 				Children(func() {
-					// Scrollable page content with comfortable padding
+					// Scrollable page content with balanced whitespace
 					ui.Scroll(c).
 						Grow(1).
-						Padding(24, 32, 32).
+						Padding(20, 28, 28).
 						Children(func() {
 							switch a.currentPage {
 							case PageText:

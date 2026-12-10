@@ -33,7 +33,7 @@ var allBaseNames = func() []string {
 }()
 
 func (a *App) viewConversion(c *ui.Context) {
-	t := c.Theme()
+	p := a.palette(c)
 
 	// Reactive calculation
 	res, err := services.ConvertBase(a.convInText, a.convInBase, a.convOutBase)
@@ -45,49 +45,34 @@ func (a *App) viewConversion(c *ui.Context) {
 		a.convHasError = false
 	}
 
-	ui.Column(c).Gap(16).Children(func() {
+	ui.Column(c).Gap(14).Children(func() {
+		PageHeader(c, "进制转换", "支持 2 至 36 进制之间的实时解析与同步转换", func() {
+			StatusBadge(c, fmt.Sprintf("BASE %d -> %d", a.convInBase, a.convOutBase), BadgeAccent)
+		})
+
 		// Grid of Input and Output Cards
-		ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 			// Input Side
 			ui.Column(c).Grow(1).Basis(0).Children(func() {
-				Card(c, "输入源 (Source Base)", IconConversion, nil, func() {
-					ui.Column(c).Gap(14).Children(func() {
+				Card(c, "输入源", IconConversion, func() {
+					PillBadge(c, fmt.Sprintf("%d 进制", a.convInBase))
+				}, func() {
+					ui.Column(c).Gap(12).Children(func() {
 						// Quick Buttons
-						SectionHeader(c, fmt.Sprintf("原始进制: %d 进制", a.convInBase), ui.Hex("#2563eb"))
+						SectionLabel(c, "常用进制")
 						ui.Row(c).Gap(6).Wrap().Children(func() {
 							for _, b := range commonBases {
 								base := b
-								selected := a.convInBase == base.Value
-								btn := ui.Row(c).
-									Padding(6, 12).
-									Radius(8).
-									Border(1, t.Border).
-									Cursor(ui.CursorPointer)
-
-								if selected {
-									btn.Background(ui.Hex("#2563eb")).Border(1, ui.Hex("#2563eb"))
-								} else {
-									btn.Background(t.Surface)
-								}
-
-								if btn.Clicked() {
+								if OptionChip(c, base.Name, a.convInBase == base.Value, false) {
 									a.convInBase = base.Value
 									a.convInSelectStr = fmt.Sprintf("%d 进制", base.Value)
 								}
-
-								btn.Children(func() {
-									textColor := t.Text
-									if selected {
-										textColor = ui.RGB(255, 255, 255)
-									}
-									ui.Text(c, base.Name).FontSize(11).Bold().TextColor(textColor)
-								})
 							}
 						})
 
 						// Detailed Select Dropdown (2..36)
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "更多进制:").FontSize(12).TextColor(t.TextMuted)
+							ui.Text(c, "更多进制:").FontSize(12).TextColor(p.TextMuted)
 							if ui.Select(c, &a.convInSelectStr, allBaseNames).Changed() {
 								parts := strings.Split(a.convInSelectStr, " ")
 								if len(parts) > 0 {
@@ -99,11 +84,11 @@ func (a *App) viewConversion(c *ui.Context) {
 						})
 
 						// Input value
-						SectionHeader(c, "待转换数值 (Input)", ui.Hex("#2563eb"))
+						SectionLabel(c, "待转换数值")
 						ui.TextInput(c, &a.convInText).
 							Placeholder("输入数值，例如 255 或 FF...").
 							Font("monospace").
-							FontSize(16).
+							FontSize(15).
 							Bold()
 					})
 				})
@@ -111,48 +96,30 @@ func (a *App) viewConversion(c *ui.Context) {
 
 			// Output Side
 			ui.Column(c).Grow(1).Basis(0).Children(func() {
-				Card(c, "目标结果 (Target Base)", IconConversion, func() {
-					if !a.convHasError && a.convOutText != "" && a.convOutText != "0" {
-						CopyButton(c, a.convOutText)
-					}
+				Card(c, "目标结果", IconCheck, func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						PillBadge(c, fmt.Sprintf("%d 进制", a.convOutBase))
+						if !a.convHasError && a.convOutText != "" {
+							CopyButton(c, a.convOutText)
+						}
+					})
 				}, func() {
-					ui.Column(c).Gap(14).Children(func() {
+					ui.Column(c).Gap(12).Children(func() {
 						// Quick Buttons
-						SectionHeader(c, fmt.Sprintf("目标进制: %d 进制", a.convOutBase), ui.Hex("#16a34a"))
+						SectionLabel(c, "常用进制")
 						ui.Row(c).Gap(6).Wrap().Children(func() {
 							for _, b := range commonBases {
 								base := b
-								selected := a.convOutBase == base.Value
-								btn := ui.Row(c).
-									Padding(6, 12).
-									Radius(8).
-									Border(1, t.Border).
-									Cursor(ui.CursorPointer)
-
-								if selected {
-									btn.Background(ui.Hex("#16a34a")).Border(1, ui.Hex("#16a34a"))
-								} else {
-									btn.Background(t.Surface)
-								}
-
-								if btn.Clicked() {
+								if OptionChip(c, base.Name, a.convOutBase == base.Value, false) {
 									a.convOutBase = base.Value
 									a.convOutSelectStr = fmt.Sprintf("%d 进制", base.Value)
 								}
-
-								btn.Children(func() {
-									textColor := t.Text
-									if selected {
-										textColor = ui.RGB(255, 255, 255)
-									}
-									ui.Text(c, base.Name).FontSize(11).Bold().TextColor(textColor)
-								})
 							}
 						})
 
 						// Detailed Select Dropdown (2..36)
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "更多进制:").FontSize(12).TextColor(t.TextMuted)
+							ui.Text(c, "更多进制:").FontSize(12).TextColor(p.TextMuted)
 							if ui.Select(c, &a.convOutSelectStr, allBaseNames).Changed() {
 								parts := strings.Split(a.convOutSelectStr, " ")
 								if len(parts) > 0 {
@@ -164,34 +131,26 @@ func (a *App) viewConversion(c *ui.Context) {
 						})
 
 						// Output value
-						SectionHeader(c, "转换结果 (Output)", ui.Hex("#16a34a"))
+						SectionLabel(c, "转换结果")
 						outDisplay := a.convOutText
 						resInput := ui.TextInput(c, &outDisplay).
 							ReadOnly(true).
 							Font("monospace").
-							FontSize(16).
+							FontSize(15).
 							Bold()
 
 						if a.convHasError {
-							resInput.TextColor(ui.Hex("#dc2626"))
+							resInput.TextColor(p.Danger)
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, IconWarn).Size(14, 14).TextColor(ui.Hex("#dc2626"))
-								ui.Text(c, "输入数值包含当前进制非法字符").FontSize(11).Bold().TextColor(ui.Hex("#dc2626"))
+								ui.Icon(c, IconWarn).Size(13, 13).TextColor(p.Danger)
+								ui.Text(c, "输入数值包含当前进制非法字符").FontSize(11).TextColor(p.Danger)
 							})
 						} else {
-							resInput.TextColor(ui.Hex("#16a34a"))
+							resInput.TextColor(p.AccentText)
 						}
 					})
 				})
 			})
 		})
-
-		// Tip Card
-		ui.Row(c).Justify(ui.Center).Padding(8, 0, 0).Children(func() {
-			ui.Text(c, "💡 支持任意 2 到 36 进制间的实时转换，输入数值自动解析并同步更新。").
-				FontSize(12).
-				TextColor(t.TextMuted)
-		})
 	})
 }
-

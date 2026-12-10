@@ -53,16 +53,36 @@ func isHashOpt(op string) bool {
 }
 
 func (a *App) viewText(c *ui.Context) {
-	t := c.Theme()
+	p := a.palette(c)
+
+	curOptName := a.textOpt
+	for _, opt := range textEncOptions {
+		if opt.Value == a.textOpt {
+			curOptName = opt.Name
+			break
+		}
+	}
+	if curOptName == a.textOpt {
+		for _, opt := range textDecOptions {
+			if opt.Value == a.textOpt {
+				curOptName = opt.Name
+				break
+			}
+		}
+	}
 
 	ui.Column(c).Gap(14).Children(func() {
+		PageHeader(c, "文本编解码", "对称加密、编码转换、大小写处理与消息摘要", func() {
+			StatusBadge(c, curOptName, BadgeAccent)
+		})
+
 		// 1. Top Split: Input (Left) & Output (Right)
 		ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 			// Left: Input Card (50% width)
 			ui.Column(c).Grow(1).Basis(0).Children(func() {
 				Card(c, "输入源文本", IconText, func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						PillBadge(c, fmt.Sprintf("LEN: %d", len([]rune(a.textIn))))
+						PillBadge(c, fmt.Sprintf("LEN %d", len([]rune(a.textIn))))
 						if ui.Button(c, "清空").Disabled(a.textIn == "").Clicked() {
 							a.textIn = ""
 							c.Toast("已清空输入内容")
@@ -80,7 +100,7 @@ func (a *App) viewText(c *ui.Context) {
 			ui.Column(c).Grow(1).Basis(0).Children(func() {
 				Card(c, "处理结果", IconCheck, func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						PillBadge(c, fmt.Sprintf("LEN: %d", len([]rune(a.textOut))))
+						PillBadge(c, fmt.Sprintf("LEN %d", len([]rune(a.textOut))))
 						if ui.Button(c, "回填到输入").Disabled(a.textOut == "").Clicked() {
 							a.textIn = a.textOut
 							c.Toast("结果已回填到输入框")
@@ -99,94 +119,33 @@ func (a *App) viewText(c *ui.Context) {
 
 		// 2. Bottom: Operation & Configuration Card
 		Card(c, "转换算法与配置", nil, func() {
-			curOptName := a.textOpt
-			for _, opt := range textEncOptions {
-				if opt.Value == a.textOpt {
-					curOptName = opt.Name
-					break
-				}
-			}
-			if curOptName == a.textOpt {
-				for _, opt := range textDecOptions {
-					if opt.Value == a.textOpt {
-						curOptName = opt.Name
-						break
-					}
-				}
-			}
-			PillBadge(c, "当前: "+curOptName)
+			StatusBadge(c, "当前算法: "+curOptName, BadgeNeutral)
 		}, func() {
 			ui.Column(c).Gap(12).Children(func() {
 				// Operation Buttons Grid
 				ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
 					// Encoder column
 					ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
-						SectionHeader(c, "编码 / 加密 / 哈希", ui.Hex("#2563eb"))
+						SectionLabel(c, "编码 / 加密 / 哈希")
 						ui.Row(c).Gap(5).Wrap().Children(func() {
 							for _, opt := range textEncOptions {
 								o := opt
-								selected := a.textOpt == o.Value
-								btn := ui.Row(c).
-									Padding(5, 10).
-									Radius(7).
-									Gap(4).
-									AlignItems(ui.Center).
-									Border(1, t.Border).
-									Cursor(ui.CursorPointer)
-
-								if selected {
-									btn.Background(ui.Hex("#2563eb")).Border(1, ui.Hex("#2563eb"))
-								} else {
-									btn.Background(t.Surface)
-								}
-
-								if btn.Clicked() {
+								if OptionChip(c, o.Name, a.textOpt == o.Value, false) {
 									a.textOpt = o.Value
 								}
-
-								btn.Children(func() {
-									textColor := t.Text
-									if selected {
-										textColor = ui.RGB(255, 255, 255)
-									}
-									ui.Text(c, o.Name).FontSize(11).Bold().TextColor(textColor)
-								})
 							}
 						})
 					})
 
 					// Decoder column
 					ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
-						SectionHeader(c, "解码 / 解密 / 转换", ui.Hex("#16a34a"))
+						SectionLabel(c, "解码 / 解密 / 转换")
 						ui.Row(c).Gap(5).Wrap().Children(func() {
 							for _, opt := range textDecOptions {
 								o := opt
-								selected := a.textOpt == o.Value
-								btn := ui.Row(c).
-									Padding(5, 10).
-									Radius(7).
-									Gap(4).
-									AlignItems(ui.Center).
-									Border(1, t.Border).
-									Cursor(ui.CursorPointer)
-
-								if selected {
-									btn.Background(ui.Hex("#16a34a")).Border(1, ui.Hex("#16a34a"))
-								} else {
-									btn.Background(t.Surface)
-								}
-
-								if btn.Clicked() {
+								if OptionChip(c, o.Name, a.textOpt == o.Value, false) {
 									a.textOpt = o.Value
 								}
-
-								btn.Children(func() {
-									textColor := t.Text
-									if selected {
-										textColor = ui.RGB(255, 255, 255)
-									}
-									ui.Text(c, o.Name).FontSize(11).Bold().TextColor(textColor)
-								})
 							}
 						})
 					})
@@ -196,15 +155,15 @@ func (a *App) viewText(c *ui.Context) {
 				if isHashOpt(a.textOpt) {
 					ui.Row(c).
 						Padding(8, 12).
-						Radius(8).
-						Background(t.Surface).
-						Border(1, t.Border).
+						Radius(6).
+						Background(p.SubPanel).
+						Border(1, p.Border).
 						AlignItems(ui.Center).
 						Justify(ui.SpaceBetween).
 						Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "附加 HMAC 签名").FontSize(12).Bold().TextColor(t.Text)
-								ui.Text(c, "(使用密钥对哈希进行数字签名)").FontSize(11).TextColor(t.TextMuted)
+								ui.Text(c, "附加 HMAC 签名").FontSize(12).Bold().TextColor(p.Text)
+								ui.Text(c, "使用密钥对摘要进行消息认证").FontSize(11).TextColor(p.TextMuted)
 							})
 							ui.Checkbox(c, &a.textCheckHmac, "启用")
 						})
@@ -215,24 +174,27 @@ func (a *App) viewText(c *ui.Context) {
 				if needSecret {
 					ui.Column(c).
 						Padding(10, 12).
-						Radius(8).
-						Background(t.Surface).
-						Border(1, t.Border).
+						Radius(6).
+						Background(p.SubPanel).
+						Border(1, p.Border).
 						Gap(6).
 						Children(func() {
 							ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "处理密钥 (Secret Key)").FontSize(11).Bold().TextColor(t.Accent)
-								eyeBtn := ui.Row(c).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+								ui.Text(c, "密钥 (Secret Key)").FontSize(11).Bold().TextColor(p.TextSecondary)
+								eyeBtn := ui.ButtonBase(c).Padding(2, 6).Radius(4).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+								if eyeBtn.Hovered() {
+									eyeBtn.Background(p.SurfaceHover)
+								}
 								if eyeBtn.Clicked() {
 									a.textSecretVisible = !a.textSecretVisible
 								}
 								eyeBtn.Children(func() {
 									if a.textSecretVisible {
-										ui.Icon(c, IconEyeOff).Size(13, 13).TextColor(t.TextMuted)
-										ui.Text(c, "隐藏").FontSize(10).TextColor(t.TextMuted)
+										ui.Icon(c, IconEyeOff).Size(13, 13).TextColor(p.TextMuted)
+										ui.Text(c, "隐藏").FontSize(11).TextColor(p.TextMuted)
 									} else {
-										ui.Icon(c, IconEye).Size(13, 13).TextColor(t.TextMuted)
-										ui.Text(c, "显示").FontSize(10).TextColor(t.TextMuted)
+										ui.Icon(c, IconEye).Size(13, 13).TextColor(p.TextMuted)
+										ui.Text(c, "显示").FontSize(11).TextColor(p.TextMuted)
 									}
 								})
 							})
@@ -248,14 +210,14 @@ func (a *App) viewText(c *ui.Context) {
 
 				// Actions Row
 				ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
-					if ui.Button(c, "清空全部 (含密钥)").Clicked() {
+					if ui.Button(c, "清空全部").Clicked() {
 						a.textIn = ""
 						a.textOut = ""
 						a.textSecretKey = ""
 						c.Toast("已重置所有文本与密钥")
 					}
 
-					if ui.PrimaryButton(c, "立即执行处理").Width(160).Height(36).Clicked() {
+					if ui.PrimaryButton(c, "执行处理").Width(148).Height(34).Clicked() {
 						a.executeTextTransform(c)
 					}
 				})
@@ -356,4 +318,3 @@ func (a *App) executeTextTransform(c *ui.Context) {
 	a.textOut = res
 	c.Toast("处理完成")
 }
-

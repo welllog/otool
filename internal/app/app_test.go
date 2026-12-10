@@ -58,6 +58,118 @@ func TestAppViewRender(t *testing.T) {
 	}
 }
 
+func TestAppThemeModesRender(t *testing.T) {
+	app := NewApp()
+	tt := ui.NewTester(app.View, 1080, 760)
+	if tt == nil {
+		t.Fatal("NewTester returned nil")
+	}
+
+	// Capture initial system appearance on Frame 1
+	tt.Frame()
+	initialSystemDark := app.systemDark
+
+	pages := []int{PageText, PageFile, PageConversion, PageImage, PageQRCode, PageDedup}
+	modes := []struct {
+		mode     ThemeMode
+		wantDark bool
+	}{
+		{mode: ThemeModeSystem, wantDark: initialSystemDark},
+		{mode: ThemeModeLight, wantDark: false},
+		{mode: ThemeModeDark, wantDark: true},
+		// Round-trip Dark -> System must restore OS appearance instead of locking on Dark.
+		{mode: ThemeModeSystem, wantDark: initialSystemDark},
+	}
+
+	for _, tc := range modes {
+		app.themeMode = tc.mode
+		for _, page := range pages {
+			app.currentPage = page
+			tt.Frame()
+			if app.isDark != tc.wantDark {
+				t.Fatalf("mode %v page %d: got isDark=%v, want %v", tc.mode, page, app.isDark, tc.wantDark)
+			}
+		}
+	}
+
+	// Verify cached *ui.Theme instances are reused across frames without reallocation.
+	if appThemeFor(false) != appThemeFor(false) || appThemeFor(true) != appThemeFor(true) {
+		t.Fatal("expected appThemeFor to return cached theme pointers")
+	}
+
+	// Render modals and dedup cards in Dark mode (including checked best-pick & unchecked non-best).
+	app.themeMode = ThemeModeDark
+	app.currentPage = PageFile
+	app.filePath = "/tmp/sample.bin"
+	app.fileConfirmModal = true
+	tt.Frame()
+	app.fileConfirmModal = false
+
+	app.currentPage = PageImage
+	app.imgTab = 1
+	app.folderSrcPath = "/tmp/photos"
+	app.folderReplaceOrig = true
+	app.folderConfirmModal = true
+	tt.Frame()
+	app.folderConfirmModal = false
+
+	app.currentPage = PageDedup
+	app.dedupGroups = []*dedup.DuplicateGroup{
+		{
+			GroupID:           "dark_grp",
+			Mode:              dedup.ModeSimilar,
+			SimilarityPercent: 95,
+			BestPickID:        1,
+			Photos: []*dedup.PhotoMeta{
+				{ID: 1, Name: "best_checked.jpg", Path: "/tmp/best.jpg", Size: 2048, Selected: true},
+				{ID: 2, Name: "other_kept.jpg", Path: "/tmp/other.jpg", Size: 1024, Selected: false},
+			},
+		},
+	}
+	app.dedupShowConfirmModal = true
+	tt.Frame()
+	app.dedupShowConfirmModal = false
+	app.dedupShowCacheClearModal = true
+	tt.Frame()
+	app.dedupShowCacheClearModal = false
+}
+
+func TestAppThemeModePersistence(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	app1 := NewApp()
+	if app1.themeMode != ThemeModeSystem {
+		t.Fatalf("expected default ThemeModeSystem, got %v", app1.themeMode)
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		app1.setThemeMode(c, ThemeModeDark)
+	}, 400, 300)
+	tt.Frame()
+
+	if !app1.isDark || app1.themeMode != ThemeModeDark {
+		t.Fatalf("expected immediate Dark mode after setThemeMode, got mode=%v isDark=%v", app1.themeMode, app1.isDark)
+	}
+
+	// Simulate app restart
+	app2 := NewApp()
+	if app2.themeMode != ThemeModeDark {
+		t.Fatalf("expected persisted ThemeModeDark after restart, got %v", app2.themeMode)
+	}
+
+	// Switch to Light and verify persistence
+	tt2 := ui.NewTester(func(c *ui.Context) {
+		app2.setThemeMode(c, ThemeModeLight)
+	}, 400, 300)
+	tt2.Frame()
+
+	app3 := NewApp()
+	if app3.themeMode != ThemeModeLight {
+		t.Fatalf("expected persisted ThemeModeLight after restart, got %v", app3.themeMode)
+	}
+}
+
 func TestAppTextOperations(t *testing.T) {
 	app := NewApp()
 	app.textIn = "hello world"

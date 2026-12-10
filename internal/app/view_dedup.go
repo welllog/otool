@@ -1003,42 +1003,36 @@ func (a *App) executeDedupDeletion(cleanAll bool) {
 }
 
 func (a *App) viewDedup(c *ui.Context) {
-	t := c.Theme()
+	p := a.palette(c)
 	a.ensureDedupProfilesLoaded()
 	if a.dedupActiveProfileIdx < 0 || a.dedupActiveProfileIdx >= len(a.dedupProfiles.Profiles) {
 		a.dedupActiveProfileIdx = 0
 	}
 
-	ui.Column(c).Gap(16).Children(func() {
+	ui.Column(c).Gap(14).Children(func() {
+		PageHeader(c, "照片去重", "本地与 WebDAV 相册的相似连拍及精确重复检测", nil)
+
+		if a.dedupProfilesLoadErr != "" {
+			AlertBanner(c, BadgeDanger, "配置文件读取失败",
+				"当前使用临时默认配置（不会覆盖原文件）: "+a.dedupProfilesLoadErr,
+				func() {
+					if ui.Button(c, "重试读取").Disabled(a.dedupIsScanning || a.dedupIsDeleting).Clicked() {
+						a.retryLoadDedupProfiles()
+					}
+				})
+		}
+
 		// 1. Storage Source and Target Card
 		Card(c, "存储源与扫描目标", IconFolder, func() {
-			if a.dedupProfilesLoadErr != "" {
-				ui.Row(c).
-					WidthPercent(100).
-					Padding(8, 10).
-					Radius(8).
-					Background(ui.Hex("#fef2f2")).
-					Justify(ui.SpaceBetween).
-					AlignItems(ui.Center).
-					Children(func() {
-						ui.Text(c, "⚠️ 配置文件读取失败，当前使用临时默认配置（不会覆盖原文件）: "+a.dedupProfilesLoadErr).
-							FontSize(11).
-							TextColor(ui.Hex("#b91c1c")).
-							MaxLines(2).
-							Grow(1)
-						if ui.Button(c, "重试读取").Disabled(a.dedupIsScanning || a.dedupIsDeleting).Clicked() {
-							a.retryLoadDedupProfiles()
-						}
-					})
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, "➕ 新建网盘连接").Disabled(a.dedupIsScanning || a.dedupIsDeleting || len(a.dedupGroups) > 0 || a.dedupProfilesLoadErr != "").Clicked() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if ui.Button(c, "新建网盘连接").Disabled(a.dedupIsScanning || a.dedupIsDeleting || len(a.dedupGroups) > 0 || a.dedupProfilesLoadErr != "").Clicked() {
 					a.dedupEditingIdx = -1
 					a.dedupEditName = "我的 WebDAV"
 					a.dedupEditType = storage.DriverWebDAV
 					a.dedupEditWebdavURL = "https://"
 					a.dedupEditWebdavUser = ""
 					a.dedupEditWebdavPass = ""
+					a.dedupEditWebdavPassVis = false
 					a.dedupEditWebdavRoot = "/"
 					a.dedupEditTestMsg = ""
 					a.dedupShowConfigModal = true
@@ -1046,25 +1040,26 @@ func (a *App) viewDedup(c *ui.Context) {
 				if a.dedupActiveProfileIdx >= 0 &&
 					a.dedupActiveProfileIdx < len(a.dedupProfiles.Profiles) &&
 					a.dedupProfiles.Profiles[a.dedupActiveProfileIdx].Type == storage.DriverWebDAV {
-					if ui.Button(c, "✏️ 编辑当前配置").Disabled(a.dedupIsScanning || a.dedupIsDeleting || len(a.dedupGroups) > 0 || a.dedupProfilesLoadErr != "").Clicked() {
-						p := a.dedupProfiles.Profiles[a.dedupActiveProfileIdx]
+					if ui.Button(c, "编辑当前配置").Disabled(a.dedupIsScanning || a.dedupIsDeleting || len(a.dedupGroups) > 0 || a.dedupProfilesLoadErr != "").Clicked() {
+						prof := a.dedupProfiles.Profiles[a.dedupActiveProfileIdx]
 						a.dedupEditingIdx = a.dedupActiveProfileIdx
-						a.dedupEditName = p.Name
-						a.dedupEditType = p.Type
-						a.dedupEditWebdavURL = p.WebDAV.URL
-						a.dedupEditWebdavUser = p.WebDAV.Username
-						a.dedupEditWebdavRoot = p.WebDAV.RootPath
+						a.dedupEditName = prof.Name
+						a.dedupEditType = prof.Type
+						a.dedupEditWebdavURL = prof.WebDAV.URL
+						a.dedupEditWebdavUser = prof.WebDAV.Username
+						a.dedupEditWebdavPassVis = false
+						a.dedupEditWebdavRoot = prof.WebDAV.RootPath
 						a.dedupEditTestMsg = ""
-						if pass, err := storage.DecryptSecret(p.WebDAV.Password); err != nil {
+						if pass, err := storage.DecryptSecret(prof.WebDAV.Password); err != nil {
 							a.dedupEditWebdavPass = ""
-							a.dedupEditTestMsg = "⚠️ 原密码解密失败，请重新输入 WebDAV 密码"
+							a.dedupEditTestMsg = "原密码解密失败，请重新输入 WebDAV 密码"
 						} else {
 							a.dedupEditWebdavPass = pass
 						}
 						a.dedupShowConfigModal = true
 					}
 				}
-				if ui.Button(c, "📂 打开配置所在目录").Clicked() {
+				if ui.Button(c, "配置目录").Clicked() {
 					_ = storage.OpenConfigFolder()
 					c.Toast("已在系统文件管理器中打开配置目录")
 				}
@@ -1075,17 +1070,15 @@ func (a *App) viewDedup(c *ui.Context) {
 				profileNames := make([]string, len(a.dedupProfiles.Profiles))
 				nameCounts := make(map[string]int)
 				rawNames := make([]string, len(a.dedupProfiles.Profiles))
-				for i, p := range a.dedupProfiles.Profiles {
+				for i, prof := range a.dedupProfiles.Profiles {
 					typeName := "本地"
-					if p.Type == storage.DriverWebDAV {
+					if prof.Type == storage.DriverWebDAV {
 						typeName = "WebDAV"
 					}
-					rawNames[i] = fmt.Sprintf("%s (%s)", p.Name, typeName)
+					rawNames[i] = fmt.Sprintf("%s (%s)", prof.Name, typeName)
 					nameCounts[rawNames[i]]++
 				}
 				for i, name := range rawNames {
-					// Make duplicate display names selectable; otherwise both
-					// entries map to the first profile with that name.
 					if nameCounts[name] > 1 {
 						profileNames[i] = fmt.Sprintf("%s #%d", name, i+1)
 					} else {
@@ -1095,19 +1088,17 @@ func (a *App) viewDedup(c *ui.Context) {
 
 				selectedName := profileNames[a.dedupActiveProfileIdx]
 				profileLocked := a.dedupIsScanning || a.dedupIsDeleting || len(a.dedupGroups) > 0 || a.dedupProfilesLoadErr != ""
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "存储源:").FontSize(13).Bold().TextColor(t.Text)
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "存储源:").FontSize(12).Bold().TextColor(p.TextSecondary)
 					if ui.Select(c, &selectedName, profileNames).Disabled(profileLocked).Changed() {
 						for i, name := range profileNames {
 							if name == selectedName {
 								a.dedupActiveProfileIdx = i
 								a.dedupProfiles.LastUsedID = a.dedupProfiles.Profiles[i].ID
-								// Keep the local target in sync with the selected
-								// profile instead of reusing the previous profile's path.
 								if a.dedupProfiles.Profiles[i].Type == storage.DriverLocal ||
 									a.dedupProfiles.Profiles[i].Type == "" {
-									if p := a.dedupProfiles.Profiles[i].Local.DefaultPath; p != "" {
-										a.dedupScanOpts.TargetDir = p
+									if defP := a.dedupProfiles.Profiles[i].Local.DefaultPath; defP != "" {
+										a.dedupScanOpts.TargetDir = defP
 									} else {
 										a.dedupScanOpts.TargetDir = defaultUserPath()
 									}
@@ -1123,9 +1114,10 @@ func (a *App) viewDedup(c *ui.Context) {
 				if a.dedupProfiles.Profiles[a.dedupActiveProfileIdx].Type == storage.DriverLocal ||
 					a.dedupProfiles.Profiles[a.dedupActiveProfileIdx].Type == "" {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "扫描目录:").FontSize(13).TextColor(t.TextMuted)
+						ui.Text(c, "扫描目录:").FontSize(12).TextColor(p.TextSecondary)
 						if ui.TextInput(c, &a.dedupScanOpts.TargetDir).
 							Placeholder("选择或输入待去重照片所在文件夹路径...").
+							Font("monospace").
 							Grow(1).Disabled(a.dedupIsScanning || a.dedupIsDeleting || a.dedupCacheBusy || a.dedupProfilesLoadErr != "").Changed() {
 							a.dedupProfiles.Profiles[a.dedupActiveProfileIdx].Local.DefaultPath = a.dedupScanOpts.TargetDir
 							a.saveDedupProfiles()
@@ -1149,16 +1141,15 @@ func (a *App) viewDedup(c *ui.Context) {
 					})
 				} else {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "远程目录:").FontSize(13).TextColor(t.TextMuted)
+						ui.Text(c, "远程目录:").FontSize(12).TextColor(p.TextSecondary)
 						if ui.TextInput(c, &a.dedupProfiles.Profiles[a.dedupActiveProfileIdx].WebDAV.RootPath).
 							Placeholder("如 /photo/2024").
+							Font("monospace").
 							Grow(1).Disabled(a.dedupIsScanning || a.dedupIsDeleting || a.dedupCacheBusy || a.dedupProfilesLoadErr != "").Changed() {
 							a.saveDedupProfiles()
 						}
 
-						if ui.Button(c, "⚡ 测试连接与删除权限").Disabled(a.dedupIsScanning || a.dedupIsDeleting || a.dedupCacheBusy).Clicked() {
-							// Resolve the profile on the UI thread, then hand only
-							// the immutable storage handle to the worker.
+						if ui.Button(c, "测试读写权限").Disabled(a.dedupIsScanning || a.dedupIsDeleting || a.dedupCacheBusy).Clicked() {
 							store, rootPath, err := a.getActiveDedupStorage()
 							if err != nil {
 								a.Toast("创建客户端失败: " + err.Error())
@@ -1172,7 +1163,7 @@ func (a *App) viewDedup(c *ui.Context) {
 									} else if !w || !d {
 										a.Toast("权限测试未通过: 缺少写入或删除权限")
 									} else {
-										a.Toast("🟢 测试成功: 具备读写与删除权限")
+										a.Toast("测试成功: 具备读写与删除权限")
 									}
 								}()
 							}
@@ -1181,85 +1172,91 @@ func (a *App) viewDedup(c *ui.Context) {
 				}
 
 				// Transparent config file and cache display row
-				ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "📄 配置文件:").FontSize(11).TextColor(t.TextMuted)
-						ui.Text(c, storage.GetConfigPath()).FontSize(11).Bold().TextColor(t.TextMuted)
+				ui.Row(c).
+					Padding(8, 10).
+					Radius(6).
+					Background(p.SubPanel).
+					Border(1, p.Border).
+					Justify(ui.SpaceBetween).
+					AlignItems(ui.Center).
+					Gap(8).
+					Wrap().
+					Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "配置:").FontSize(11).TextColor(p.TextMuted)
+							ui.Text(c, storage.GetConfigPath()).FontSize(10).Font("monospace").TextColor(p.TextSecondary)
+						})
+
+						if !a.dedupCacheStatsLoaded && !a.dedupCacheStatsLoading {
+							if a.dedupCacheStatsDirty {
+								a.scheduleDedupCacheStatsRefresh()
+							} else {
+								a.refreshDedupCacheStats()
+							}
+						}
+						cBytes, cCount, cFpCount := a.dedupCacheStatsBytes, a.dedupCacheStatsCount, a.dedupCacheStatsFpCount
+						cacheLocked := a.dedupCacheBusy || a.dedupIsScanning || a.dedupIsDeleting
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Text(c, fmt.Sprintf("缓存 %s · 缩略图 %d · 指纹 %d", services.FormatFileSize(cBytes), cCount, cFpCount)).
+								FontSize(10).Font("monospace").TextColor(p.TextMuted)
+
+							if ui.Button(c, "查看缓存").Clicked() {
+								go func() {
+									if err := storage.GetCacheManager().OpenCacheFolder(); err != nil {
+										a.Toast("打开缓存目录失败: " + err.Error())
+										return
+									}
+									a.Toast("已在文件管理器中打开缓存目录")
+								}()
+							}
+
+							if ui.Button(c, "清理过期").Disabled(cacheLocked).Clicked() {
+								a.pruneDedupCache()
+							}
+
+							if ui.Button(c, "清空缓存").Disabled(cacheLocked || cBytes == 0).Clicked() {
+								a.requestClearDedupCache()
+							}
+						})
 					})
-
-					// Cache stats and cleanup buttons. Stats refresh runs in the
-					// background; the UI only reads the cached snapshot.
-					if !a.dedupCacheStatsLoaded && !a.dedupCacheStatsLoading {
-						// Debounce the full-directory stats scan while thumbnail
-						// workers are writing cache files continuously.
-						if a.dedupCacheStatsDirty {
-							a.scheduleDedupCacheStatsRefresh()
-						} else {
-							a.refreshDedupCacheStats()
-						}
-					}
-					cBytes, cCount, cFpCount := a.dedupCacheStatsBytes, a.dedupCacheStatsCount, a.dedupCacheStatsFpCount
-					cacheLocked := a.dedupCacheBusy || a.dedupIsScanning || a.dedupIsDeleting
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf("💾 本地缓存: %s · 缩略图 %d 张 · 指纹 %d 条", services.FormatFileSize(cBytes), cCount, cFpCount)).
-							FontSize(11).TextColor(t.TextMuted)
-
-						if ui.Button(c, "📂 查看").Clicked() {
-							go func() {
-								if err := storage.GetCacheManager().OpenCacheFolder(); err != nil {
-									a.Toast("打开缓存目录失败: " + err.Error())
-									return
-								}
-								a.Toast("已在文件管理器中打开缓存目录")
-							}()
-						}
-
-						if ui.Button(c, "🧹 清理过期").Disabled(cacheLocked).Clicked() {
-							a.pruneDedupCache()
-						}
-
-						if ui.Button(c, "🗑️ 清空缓存").Disabled(cacheLocked || cBytes == 0).Clicked() {
-							a.requestClearDedupCache()
-						}
-					})
-				})
 			})
 		})
 
 		// 2. Scan Options & Actions Card
-		Card(c, "去重模式与参数设置", IconDedup, nil, func() {
-			ui.Column(c).Gap(14).Children(func() {
+		Card(c, "去重模式与参数", IconDedup, nil, func() {
+			ui.Column(c).Gap(12).Children(func() {
 				// Mode selection
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "检测算法:").FontSize(13).Bold().TextColor(t.Text)
-					ui.Segmented(c, &a.dedupSelectedModeIdx, "智能相似/连拍去重 (推荐)", "完全精确去重 (字节级)").Disabled(a.dedupIsScanning || a.dedupIsDeleting)
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+					ui.Text(c, "检测算法:").FontSize(12).Bold().TextColor(p.TextSecondary)
+					ui.Segmented(c, &a.dedupSelectedModeIdx, "相似/连拍去重 (推荐)", "完全精确去重 (字节级)").Disabled(a.dedupIsScanning || a.dedupIsDeleting)
 				})
 
 				// Similar threshold
 				if a.dedupSelectedModeIdx == 0 {
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "灵敏度:").FontSize(13).TextColor(t.TextMuted)
-						ui.Segmented(c, &a.dedupSelectedDistanceIdx, "严格相似 (阈值 5)", "标准相似 (阈值 8)", "宽松连拍 (阈值 12)").Disabled(a.dedupIsScanning || a.dedupIsDeleting)
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Text(c, "灵敏度:").FontSize(12).TextColor(p.TextSecondary)
+						ui.Segmented(c, &a.dedupSelectedDistanceIdx, "严格 (5)", "标准 (8)", "宽松连拍 (12)").Disabled(a.dedupIsScanning || a.dedupIsDeleting)
 					})
 				}
 
 				// Checkboxes & Buttons
-				ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-						ui.Checkbox(c, &a.dedupScanOpts.Recursive, "包含所有子目录 (深度递归扫描)").Disabled(a.dedupIsScanning || a.dedupIsDeleting)
+				ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(10).Wrap().Children(func() {
+					ui.Row(c).Gap(16).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Checkbox(c, &a.dedupScanOpts.Recursive, "包含所有子目录").Disabled(a.dedupIsScanning || a.dedupIsDeleting)
 						ui.Checkbox(c, &a.dedupScanOpts.ReadOnly, "只读扫描 (仅分析，不检查删除权限)").Disabled(a.dedupIsScanning || a.dedupIsDeleting)
 					})
 
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						if !a.dedupIsScanning {
-							btn := ui.Button(c, "开始极速扫描").
-								Size(140, 36).
+							btn := ui.PrimaryButton(c, "开始扫描").
+								Width(136).
+								Height(34).
 								Disabled(a.dedupIsDeleting || a.dedupCacheBusy)
 							if btn.Clicked() {
 								a.startDedupScan()
 							}
 						} else {
-							if ui.Button(c, "停止扫描").Size(120, 36).Clicked() {
+							if DangerButton(c, "停止扫描", false) {
 								a.cancelDedupScan()
 							}
 						}
@@ -1272,31 +1269,23 @@ func (a *App) viewDedup(c *ui.Context) {
 		if a.dedupIsScanning {
 			Card(c, "扫描进度", IconRefresh, nil, func() {
 				ui.Column(c).Gap(8).Children(func() {
-					ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, a.dedupProgress.PhaseTitle).FontSize(13).Bold().TextColor(t.Accent)
+					ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, a.dedupProgress.PhaseTitle).FontSize(12).Bold().TextColor(p.AccentText)
 						pctText := fmt.Sprintf("%.0f%%", a.dedupProgress.Percent*100)
-						ui.Text(c, pctText).FontSize(13).Bold().TextColor(t.Accent)
+						ui.Text(c, pctText).FontSize(12).Bold().Font("monospace").TextColor(p.AccentText)
 					})
 
-					// Progress Bar
-					barWidth := float32(a.dedupProgress.Percent)
-					if barWidth > 1.0 {
-						barWidth = 1.0
+					pctVal := a.dedupProgress.Percent
+					if pctVal < 0 {
+						pctVal = 0
 					}
-					ui.Box(c).
-						Height(8).
-						Radius(4).
-						Background(t.Surface).
-						Children(func() {
-							ui.Box(c).
-								FillHeight().
-								WidthPercent(barWidth * 100).
-								Radius(4).
-								Background(t.Accent)
-						})
+					if pctVal > 1.0 {
+						pctVal = 1.0
+					}
+					ui.Progress(c, pctVal)
 
 					if a.dedupProgress.CurrentFile != "" {
-						ui.Text(c, "正在处理: "+a.dedupProgress.CurrentFile).FontSize(11).TextColor(t.TextMuted).MaxLines(1)
+						ui.Text(c, "正在处理: "+a.dedupProgress.CurrentFile).FontSize(11).Font("monospace").TextColor(p.TextMuted).MaxLines(1)
 					}
 				})
 			})
@@ -1307,39 +1296,40 @@ func (a *App) viewDedup(c *ui.Context) {
 			// Summary Actions Banner
 			ui.Row(c).
 				Padding(12, 16).
-				Radius(10).
-				Background(t.Surface).
-				Border(1, t.Border).
+				Radius(8).
+				Background(p.Panel).
+				Border(1, p.Border).
 				Justify(ui.SpaceBetween).
 				AlignItems(ui.Center).
+				Gap(10).
+				Wrap().
 				Children(func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf("发现 %d 组重复照片", len(a.dedupGroups))).FontSize(14).Bold().TextColor(t.Text)
-						ui.Text(c, "·").TextColor(t.TextMuted)
-						ui.Text(c, fmt.Sprintf("已选 %d 张待清理", a.dedupSelectedDeleteCount)).FontSize(13).TextColor(ui.Hex("#dc2626"))
-						ui.Text(c, "·").TextColor(t.TextMuted)
-						ui.Text(c, fmt.Sprintf("预计释放 %s", services.FormatFileSize(a.dedupSelectedDeleteBytes))).FontSize(13).Bold().TextColor(ui.Hex("#16a34a"))
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Text(c, fmt.Sprintf("发现 %d 组重复照片", len(a.dedupGroups))).FontSize(13).Bold().TextColor(p.Text)
+						StatusBadge(c, fmt.Sprintf("待清理 %d 张", a.dedupSelectedDeleteCount), BadgeDanger)
+						StatusBadge(c, fmt.Sprintf("释放 %s", services.FormatFileSize(a.dedupSelectedDeleteBytes)), BadgeSuccess)
 					})
 
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						if ui.Button(c, "👑 一键应用推荐保留").Disabled(a.dedupIsDeleting).Clicked() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						if ui.Button(c, "应用推荐保留").Disabled(a.dedupIsDeleting).Clicked() {
 							a.applyRecommendedKeepAll()
 						}
-						if ui.Button(c, "🔄 反选").Disabled(a.dedupIsDeleting).Clicked() {
+						if ui.Button(c, "反选").Disabled(a.dedupIsDeleting).Clicked() {
 							for _, g := range a.dedupGroups {
-								for _, p := range g.Photos {
-									if p.ID == g.BestPickID {
-										p.Selected = false // never let bulk invert select the recommended keeper
+								for _, ph := range g.Photos {
+									if ph.ID == g.BestPickID {
+										ph.Selected = false
 										continue
 									}
-									p.Selected = !p.Selected
+									ph.Selected = !ph.Selected
 								}
 							}
 							a.recalculateDedupStats()
 							a.Toast("已反选（每组推荐保留项不会被勾选）")
 						}
-						delBtnText := fmt.Sprintf("🗑️ 开始清理 (%d 张)", a.dedupSelectedDeleteCount)
-						if ui.Button(c, delBtnText).Disabled(a.dedupSelectedDeleteCount == 0 || a.dedupScanReadOnly || a.dedupScanOpts.ReadOnly || a.dedupIsDeleting || a.dedupIsScanning || a.dedupCacheBusy).Clicked() {
+						delBtnText := fmt.Sprintf("开始清理 (%d 张)", a.dedupSelectedDeleteCount)
+						delDisabled := a.dedupSelectedDeleteCount == 0 || a.dedupScanReadOnly || a.dedupScanOpts.ReadOnly || a.dedupIsDeleting || a.dedupIsScanning || a.dedupCacheBusy
+						if DangerButton(c, delBtnText, delDisabled) {
 							if a.dedupScanReadOnly || a.dedupScanOpts.ReadOnly {
 								a.Toast("当前扫描为只读模式，无法执行清理")
 							} else {
@@ -1350,86 +1340,95 @@ func (a *App) viewDedup(c *ui.Context) {
 					})
 				})
 
-			// Render Duplicate Groups in pages. Building every group and every
-			// photo at once makes large result sets slow even with async previews.
 			visibleGroupCount := a.dedupVisibleGroupCount()
 			if visibleGroupCount < len(a.dedupGroups) {
 				ui.Text(c, fmt.Sprintf("为保持界面流畅，当前展开前 %d 组（共 %d 组）；未展开的分组已按推荐预选，可在清理确认弹窗中选择分批清理或一并清理。",
 					visibleGroupCount, len(a.dedupGroups))).
-					FontSize(11).TextColor(t.TextMuted)
+					FontSize(11).TextColor(p.TextMuted)
 			}
 			for groupIdx := 0; groupIdx < visibleGroupCount; groupIdx++ {
 				grp := a.dedupGroups[groupIdx]
-				gTitle := fmt.Sprintf("第 %d 组 (共 %d 张) · 相似度: %d%% · 可释放 %s",
-					groupIdx+1, len(grp.Photos), grp.SimilarityPercent, services.FormatFileSize(grp.TotalWastedBytes))
+				gTitle := fmt.Sprintf("第 %d 组 (%d 张)", groupIdx+1, len(grp.Photos))
 
-				Card(c, gTitle, IconImage, nil, func() {
-					ui.Row(c).Gap(12).Wrap().Children(func() {
-						for _, p := range grp.Photos {
-							photo := p
+				Card(c, gTitle, IconImage, func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						PillBadge(c, fmt.Sprintf("相似度 %d%%", grp.SimilarityPercent))
+						StatusBadge(c, fmt.Sprintf("可释放 %s", services.FormatFileSize(grp.TotalWastedBytes)), BadgeNeutral)
+					})
+				}, func() {
+					ui.Row(c).Gap(10).Wrap().Children(func() {
+						for _, ph := range grp.Photos {
+							photo := ph
 							isBest := photo.ID == grp.BestPickID
 
+							cardBorder := p.Border
+							switch {
+							case photo.Selected:
+								cardBorder = p.DangerBorder
+							case isBest:
+								cardBorder = p.SuccessBorder
+							}
+
 							ui.Column(c).
-								Width(210).
+								Width(212).
 								Padding(10).
-								Radius(8).
-								Background(t.Surface).
-								Border(1, t.Border).
+								Radius(6).
+								Background(p.SubPanel).
+								Border(1, cardBorder).
 								Gap(8).
 								Children(func() {
 									// Thumbnail with on-demand async load and LRU limit
 									bmp, thumbLoading := a.getDedupThumbBitmap(photo)
 									if bmp != nil {
-										ui.Image(c, bmp).Size(190, 130).Radius(6)
+										ui.Image(c, bmp).Size(190, 128).Radius(4)
 									} else {
 										placeholder := "无预览图"
 										if thumbLoading {
 											placeholder = "加载中..."
 										}
-										ui.Box(c).Size(190, 130).Radius(6).Background(t.Border).Center().Children(func() {
-											ui.Text(c, placeholder).FontSize(11).TextColor(t.TextMuted)
+										ui.Box(c).Size(190, 128).Radius(4).Background(p.Panel).Border(1, p.Border).Center().Children(func() {
+											ui.Text(c, placeholder).FontSize(11).TextColor(p.TextMuted)
 										})
 									}
 
-									// Badge
-									if isBest {
-										ui.Row(c).Padding(2, 6).Radius(4).Background(ui.Hex("#dcfce7")).Children(func() {
-											ui.Text(c, "👑 推荐保留 (画质最佳)").FontSize(10).Bold().TextColor(ui.Hex("#16a34a"))
-										})
-									} else {
-										ui.Row(c).Padding(2, 6).Radius(4).Background(ui.Hex("#fee2e2")).Children(func() {
-											ui.Text(c, "❌ 待清理废片").FontSize(10).Bold().TextColor(ui.Hex("#dc2626"))
-										})
-									}
-
-									// Checkbox to select for delete
-									if ui.Checkbox(c, &photo.Selected, "标记为清理").Disabled(a.dedupIsDeleting).Changed() {
-										a.recalculateDedupStats()
-									}
+									// Badge & Selection row
+									ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+										switch {
+										case photo.Selected:
+											StatusBadge(c, "待清理", BadgeDanger)
+										case isBest:
+											StatusBadge(c, "推荐保留", BadgeSuccess)
+										default:
+											StatusBadge(c, "保留", BadgeNeutral)
+										}
+										if ui.Checkbox(c, &photo.Selected, "清理").Disabled(a.dedupIsDeleting).Changed() {
+											a.recalculateDedupStats()
+										}
+									})
 
 									// Filename & Path
 									ui.Column(c).Gap(2).Children(func() {
-										ui.Text(c, photo.Name).FontSize(11).Bold().TextColor(t.Text).MaxLines(1)
+										ui.Text(c, photo.Name).FontSize(11).Bold().Font("monospace").TextColor(p.Text).MaxLines(1)
 										ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-											ui.Text(c, photo.Path).FontSize(9).TextColor(t.TextMuted).MaxLines(1).Grow(1)
+											ui.Text(c, photo.Path).FontSize(9).Font("monospace").TextColor(p.TextMuted).MaxLines(1).Grow(1).MinWidth(0)
 											CopyButton(c, photo.Path)
 										})
 									})
 
 									// Metadata Info
 									ui.Column(c).Gap(2).Children(func() {
-										ui.Text(c, fmt.Sprintf("分辨率: %dx%d", photo.Width, photo.Height)).FontSize(11).TextColor(t.Text)
-										ui.Text(c, fmt.Sprintf("大小: %s", services.FormatFileSize(photo.Size))).FontSize(11).TextColor(t.TextMuted)
-										ui.Text(c, fmt.Sprintf("清晰度: %.1f", photo.BlurScore)).FontSize(11).TextColor(t.TextMuted)
+										ui.Text(c, fmt.Sprintf("%dx%d · %s", photo.Width, photo.Height, services.FormatFileSize(photo.Size))).
+											FontSize(10).Font("monospace").TextColor(p.TextSecondary)
+										ui.Text(c, fmt.Sprintf("清晰度 %.1f", photo.BlurScore)).
+											FontSize(10).Font("monospace").TextColor(p.TextMuted)
 										if photo.CameraModel != "" {
-											ui.Text(c, "相机: "+photo.CameraModel).FontSize(10).TextColor(t.TextMuted).MaxLines(1)
+											ui.Text(c, "相机: "+photo.CameraModel).FontSize(10).TextColor(p.TextMuted).MaxLines(1)
 										}
 										for _, reason := range photo.ScoreReasons {
-											ui.Text(c, "• "+reason).FontSize(10).TextColor(t.Accent).MaxLines(1)
+											ui.Text(c, "• "+reason).FontSize(10).TextColor(p.AccentText).MaxLines(1)
 										}
-										// Diagnostic hashes
-										ui.Text(c, fmt.Sprintf("指纹: %08x / %08x", uint32(photo.PHash), uint32(photo.DHash))).
-											FontSize(9).Font("monospace").TextColor(t.TextMuted)
+										ui.Text(c, fmt.Sprintf("%08x / %08x", uint32(photo.PHash), uint32(photo.DHash))).
+											FontSize(9).Font("monospace").TextColor(p.TextMuted)
 									})
 								})
 						}
@@ -1439,7 +1438,7 @@ func (a *App) viewDedup(c *ui.Context) {
 
 			if visibleGroupCount < len(a.dedupGroups) {
 				remaining := len(a.dedupGroups) - visibleGroupCount
-				ui.Row(c).Justify(ui.Center).Padding(8).Children(func() {
+				ui.Row(c).Justify(ui.Center).Padding(6).Children(func() {
 					if ui.Button(c, fmt.Sprintf("加载更多分组（还有 %d 组）", remaining)).Clicked() {
 						a.dedupVisibleGroupLimit += dedupGroupPageSize
 					}
@@ -1458,45 +1457,61 @@ func (a *App) viewDedupConfigModal(c *ui.Context) {
 	if !a.dedupShowConfigModal {
 		return
 	}
-	t := c.Theme()
+	p := a.palette(c)
 
 	ui.Modal(c, &a.dedupShowConfigModal, func() {
-		ui.Column(c).Width(480).Padding(24).Gap(16).Background(t.Background).Radius(12).Children(func() {
-			ui.Text(c, "配置 WebDAV 远程存储").FontSize(16).Bold().TextColor(t.Text)
+		ModalShell(c, 480, func() {
+			ui.Text(c, "配置 WebDAV 远程存储").FontSize(15).Bold().TextColor(p.Text)
 
 			ui.Column(c).Gap(10).Children(func() {
-				ui.Text(c, "配置名称:").FontSize(12).Bold().TextColor(t.Text)
+				ui.Text(c, "配置名称").FontSize(11).Bold().TextColor(p.TextSecondary)
 				ui.TextInput(c, &a.dedupEditName).Placeholder("例如: 家用群晖 NAS")
 
-				ui.Text(c, "WebDAV URL:").FontSize(12).Bold().TextColor(t.Text)
-				ui.TextInput(c, &a.dedupEditWebdavURL).Placeholder("https://nas.example.com:5006")
+				ui.Text(c, "WebDAV URL").FontSize(11).Bold().TextColor(p.TextSecondary)
+				ui.TextInput(c, &a.dedupEditWebdavURL).Placeholder("https://nas.example.com:5006").Font("monospace")
 
 				ui.Row(c).Gap(10).Children(func() {
 					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Text(c, "账号:").FontSize(12).Bold().TextColor(t.Text)
-						ui.TextInput(c, &a.dedupEditWebdavUser).Placeholder("admin")
+						ui.Text(c, "账号").FontSize(11).Bold().TextColor(p.TextSecondary)
+						ui.TextInput(c, &a.dedupEditWebdavUser).Placeholder("admin").Font("monospace")
 					})
 					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Text(c, "密码:").FontSize(12).Bold().TextColor(t.Text)
-						input := ui.TextInput(c, &a.dedupEditWebdavPass).Placeholder("密码...")
+						ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "密码").FontSize(11).Bold().TextColor(p.TextSecondary)
+							eyeBtn := ui.ButtonBase(c).Padding(2, 6).Radius(4).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+							if eyeBtn.Hovered() {
+								eyeBtn.Background(p.SurfaceHover)
+							}
+							if eyeBtn.Clicked() {
+								a.dedupEditWebdavPassVis = !a.dedupEditWebdavPassVis
+							}
+							eyeBtn.Children(func() {
+								if a.dedupEditWebdavPassVis {
+									ui.Icon(c, IconEyeOff).Size(12, 12).TextColor(p.TextMuted)
+									ui.Text(c, "隐藏").FontSize(10).TextColor(p.TextMuted)
+								} else {
+									ui.Icon(c, IconEye).Size(12, 12).TextColor(p.TextMuted)
+									ui.Text(c, "显示").FontSize(10).TextColor(p.TextMuted)
+								}
+							})
+						})
+						input := ui.TextInput(c, &a.dedupEditWebdavPass).Placeholder("密码...").Font("monospace")
 						if !a.dedupEditWebdavPassVis {
 							input.Password()
 						}
 					})
 				})
 
-				ui.Text(c, "远程根目录:").FontSize(12).Bold().TextColor(t.Text)
-				ui.TextInput(c, &a.dedupEditWebdavRoot).Placeholder("/photo")
+				ui.Text(c, "远程根目录").FontSize(11).Bold().TextColor(p.TextSecondary)
+				ui.TextInput(c, &a.dedupEditWebdavRoot).Placeholder("/photo").Font("monospace")
 
 				if a.dedupEditTestMsg != "" {
-					ui.Text(c, a.dedupEditTestMsg).FontSize(11).TextColor(t.Accent)
+					ui.Text(c, a.dedupEditTestMsg).FontSize(11).TextColor(p.AccentText)
 				}
 			})
 
 			ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, "⚡ 测试权限").Disabled(a.dedupEditTesting).Clicked() {
-					// Snapshot mutable editor fields before entering the
-					// goroutine; reading them live races with the UI.
+				if ui.Button(c, "测试权限").Disabled(a.dedupEditTesting).Clicked() {
 					testURL := a.dedupEditWebdavURL
 					testUser := a.dedupEditWebdavUser
 					testPass := a.dedupEditWebdavPass
@@ -1512,11 +1527,11 @@ func (a *App) viewDedupConfigModal(c *ui.Context) {
 							a.dedupEditTesting = false
 							switch {
 							case err != nil:
-								a.dedupEditTestMsg = "❌ 测试未通过: " + err.Error()
+								a.dedupEditTestMsg = "测试未通过: " + err.Error()
 							case !w || !d:
-								a.dedupEditTestMsg = "❌ 测试未通过: 缺少写入或删除权限"
+								a.dedupEditTestMsg = "测试未通过: 缺少写入或删除权限"
 							default:
-								a.dedupEditTestMsg = "🟢 测试成功: 具备读写与删除权限"
+								a.dedupEditTestMsg = "测试成功: 具备读写与删除权限"
 							}
 						})
 					}()
@@ -1526,12 +1541,7 @@ func (a *App) viewDedupConfigModal(c *ui.Context) {
 					if ui.Button(c, "取消").Clicked() {
 						a.dedupShowConfigModal = false
 					}
-					if ui.Button(c, "保存配置").Disabled(a.dedupProfilesLoadErr != "").Clicked() {
-						// Editing an existing connection must never replace a
-						// stored password with an empty one: the field is
-						// prefilled with the decrypted password, so an empty
-						// value means the user cleared it, or decryption
-						// failed and it was never re-entered.
+					if ui.PrimaryButton(c, "保存配置").Disabled(a.dedupProfilesLoadErr != "").Clicked() {
 						if msg := dedupWebdavPasswordSaveError(a.dedupEditingIdx, a.dedupProfiles.Profiles, a.dedupEditWebdavPass); msg != "" {
 							a.Toast(msg)
 							return
@@ -1580,11 +1590,14 @@ func (a *App) viewDedupConfirmModal(c *ui.Context) {
 	if !a.dedupShowConfirmModal {
 		return
 	}
-	t := c.Theme()
+	p := a.palette(c)
 
 	ui.Modal(c, &a.dedupShowConfirmModal, func() {
-		ui.Column(c).Width(440).Padding(24).Gap(16).Background(t.Background).Radius(12).Children(func() {
-			ui.Text(c, "确认清理废片照片").FontSize(16).Bold().TextColor(t.Text)
+		ModalShell(c, 440, func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, IconWarn).Size(18, 18).TextColor(p.Danger)
+				ui.Text(c, "确认清理废片照片").FontSize(15).Bold().TextColor(p.Text)
+			})
 
 			totalCount, totalBytes := dedupSelectionStats(a.dedupGroups, len(a.dedupGroups))
 			visibleCount := a.dedupVisibleGroupCount()
@@ -1594,16 +1607,16 @@ func (a *App) viewDedupConfirmModal(c *ui.Context) {
 			if unexpanded > 0 {
 				ui.Text(c, fmt.Sprintf("已展开审阅 %d 组（勾选 %d 张，共 %s）；另有 %d 组未在界面展开审阅（已按推荐预选，勾选 %d 张）。",
 					visibleCount, expandedSel, services.FormatFileSize(expandedBytes), unexpanded, totalCount-expandedSel)).
-					FontSize(13).TextColor(t.Text)
+					FontSize(12).TextColor(p.Text).Wrap()
 				ui.Text(c, "建议优先「仅清理已展开审阅的分组」逐批复核；确认信任系统推荐保留结果时，再选择一并清理全部分组。").
-					FontSize(11).TextColor(t.TextMuted)
+					FontSize(11).TextColor(p.TextMuted).Wrap()
 			} else {
 				ui.Text(c, fmt.Sprintf("即将清理已选中的 %d 张废片，预计可释放 %s 空间。",
 					totalCount, services.FormatFileSize(totalBytes))).
-					FontSize(13).TextColor(t.Text)
+					FontSize(12).TextColor(p.Text).Wrap()
 			}
 
-			ui.Column(c).Gap(8).Padding(10).Radius(8).Background(t.Surface).Children(func() {
+			ui.Column(c).Gap(8).Padding(10).Radius(6).Background(p.SubPanel).Border(1, p.Border).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					isTrash := a.dedupConfirmTrashOnly
 					if ui.Checkbox(c, &isTrash, "移至系统回收站 / 隔离目录 (推荐，可安全恢复)").Disabled(a.dedupIsDeleting).Changed() {
@@ -1621,12 +1634,11 @@ func (a *App) viewDedupConfirmModal(c *ui.Context) {
 						Disabled(a.dedupIsDeleting || expandedSel == 0).Clicked() {
 						a.executeDedupDeletion(false)
 					}
-					if ui.Button(c, fmt.Sprintf("一并清理全部 %d 组 (%d 张)", len(a.dedupGroups), totalCount)).
-						Disabled(a.dedupIsDeleting || totalCount == 0).Clicked() {
+					if DangerButton(c, fmt.Sprintf("一并清理全部 %d 组 (%d 张)", len(a.dedupGroups), totalCount), a.dedupIsDeleting || totalCount == 0) {
 						a.executeDedupDeletion(true)
 					}
 				} else {
-					if ui.Button(c, "确认执行清理").Disabled(a.dedupIsDeleting).Clicked() {
+					if DangerButton(c, "确认执行清理", a.dedupIsDeleting) {
 						a.executeDedupDeletion(true)
 					}
 				}
@@ -1639,22 +1651,22 @@ func (a *App) viewDedupCacheClearModal(c *ui.Context) {
 	if !a.dedupShowCacheClearModal {
 		return
 	}
-	t := c.Theme()
+	p := a.palette(c)
 
 	ui.Modal(c, &a.dedupShowCacheClearModal, func() {
-		ui.Column(c).Width(440).Padding(24).Gap(16).Background(t.Background).Radius(12).Children(func() {
-			ui.Text(c, "清空本地缓存").FontSize(16).Bold().TextColor(t.Text)
+		ModalShell(c, 440, func() {
+			ui.Text(c, "清空本地缓存").FontSize(15).Bold().TextColor(p.Text)
 			ui.Text(c, fmt.Sprintf("将删除 %d 张缩略图和 %d 条指纹缓存，共 %s。此操作不会修改原始照片。",
 				a.dedupCacheStatsCount, a.dedupCacheStatsFpCount, services.FormatFileSize(a.dedupCacheStatsBytes))).
-				FontSize(13).TextColor(t.Text)
+				FontSize(12).TextColor(p.Text).Wrap()
 			ui.Text(c, "清空后下次扫描需要重新读取和解码图片，但不会影响照片本身。").
-				FontSize(11).TextColor(t.TextMuted)
+				FontSize(11).TextColor(p.TextMuted).Wrap()
 
 			ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
 				if ui.Button(c, "取消").Disabled(a.dedupCacheBusy).Clicked() {
 					a.dedupShowCacheClearModal = false
 				}
-				if ui.Button(c, "确认清空").Disabled(a.dedupCacheBusy).Clicked() {
+				if DangerButton(c, "确认清空", a.dedupCacheBusy) {
 					a.executeClearDedupCache()
 				}
 			})

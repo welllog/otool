@@ -3,6 +3,8 @@ package services_test
 import (
 	"image"
 	"image/color"
+	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -723,4 +725,229 @@ func TestBatchConvertFolder(t *testing.T) {
 	if infoWebp.Width != 48 || infoWebp.Height != 32 {
 		t.Fatalf("Expected preserved original dimensions 48x32, but got %dx%d", infoWebp.Width, infoWebp.Height)
 	}
+}
+
+func TestFileCryptoPermissionPreserved(t *testing.T) {
+	cs := services.NewCryptoService()
+	tmpDir := t.TempDir()
+	filePath := filepath.Join(tmpDir, "secret.txt")
+	content := "sensitive payload"
+	if err := os.WriteFile(filePath, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cs.EncryptFile(filePath, "pass123", nil); err != nil {
+		t.Fatalf("EncryptFile failed: %v", err)
+	}
+	fi, err := os.Stat(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0600 {
+		t.Fatalf("expected perm 0600 after encrypt, got %o", fi.Mode().Perm())
+	}
+
+	if err := cs.DecryptFile(filePath, "pass123", nil); err != nil {
+		t.Fatalf("DecryptFile failed: %v", err)
+	}
+	fi, err = os.Stat(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0600 {
+		t.Fatalf("expected perm 0600 after decrypt, got %o", fi.Mode().Perm())
+	}
+
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected no leftover temp files, found %d entries", len(entries))
+	}
+}
+
+func TestQrGenerateInvalidColor(t *testing.T) {
+	for _, bad := range []string{"#123", "not-a-color", "#gggggg", "#1234567"} {
+		_, err := services.QrGenerate(services.QrGenerateOptions{
+			Text:    "https://example.com",
+			FgColor: bad,
+		})
+		if err == nil {
+			t.Fatalf("expected error for invalid FgColor %q, got nil", bad)
+		}
+	}
+}
+
+func TestCropAnimatedGifCanvasDimensions(t *testing.T) {
+	tmpDir := t.TempDir()
+	srcPath := filepath.Join(tmpDir, "anim.gif")
+	outDir := filepath.Join(tmpDir, "out")
+	if err := os.MkdirAll(outDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	pal := color.Palette{color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}}
+	f1 := image.NewPaletted(image.Rect(0, 0, 60, 40), pal)
+	f2 := image.NewPaletted(image.Rect(0, 0, 60, 40), pal)
+	f2.SetColorIndex(10, 10, 1)
+	anim := &gif.GIF{
+		Image:    []*image.Paletted{f1, f2},
+		Delay:    []int{10, 10},
+		Disposal: []byte{0, 0},
+		Config:   image.Config{Width: 60, Height: 40, ColorModel: pal},
+	}
+	f, err := os.Create(srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gif.EncodeAll(f, anim); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	opts := services.DefaultImageOptions()
+	opts.OutPath = outDir
+	opts.Encoder = "gif"
+	opts.Op = services.OpFixedWH
+	opts.Width = 30
+	opts.Height = 20
+
+	outPath, err := services.TransformImage(srcPath, opts)
+	if err != nil {
+		t.Fatalf("TransformImage animated GIF failed: %v", err)
+	}
+
+	of, err := os.Open(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer of.Close()
+	decoded, err := gif.DecodeAll(of)
+	if err != nil {
+		t.Fatalf("gif.DecodeAll failed: %v", err)
+	}
+	if len(decoded.Image) != 2 {
+		t.Fatalf("expected 2 frames, got %d", len(decoded.Image))
+	}
+	if decoded.Config.Width != 30 || decoded.Config.Height != 20 {
+		t.Fatalf("expected resized GIF canvas 30x20, got %dx%d", decoded.Config.Width, decoded.Config.Height)
+	}
+}
+
+func TestBatchConvertFolderCollisions(t *testing.T) {
+	writePNG := func(path string, w, h int) {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeJPG := func(path string, w, h int) {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := jpeg.Encode(f, img, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("ReplaceOriginalSameStemWithSkip", func(t *testing.T) {
+		dir := t.TempDir()
+		jpgPath := filepath.Join(dir, "photo.jpg")
+		pngPath := filepath.Join(dir, "photo.png")
+		writeJPG(jpgPath, 40, 30)
+		writePNG(pngPath, 20, 20)
+
+		opts := services.DefaultFolderBatchOptions()
+		opts.SrcDir = dir
+		opts.ReplaceOriginal = true
+		opts.SkipSameFormat = true
+		opts.ImageOpts.Encoder = "jpg"
+
+		res, err := services.BatchConvertFolder(opts, nil)
+		if err != nil {
+			t.Fatalf("BatchConvertFolder failed: %v", err)
+		}
+		if res.SkippedFiles != 1 || res.SuccessFiles != 1 || res.FailedFiles != 0 {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		// Existing photo.jpg must remain intact (40x30)
+		info, err := services.DecodeImageInfo(jpgPath)
+		if err != nil || info.Width != 40 || info.Height != 30 {
+			t.Fatalf("existing photo.jpg was overwritten: info=%+v, err=%v", info, err)
+		}
+		// Converted photo.png must be saved under unique name photo_1.jpg (20x20)
+		altPath := filepath.Join(dir, "photo_1.jpg")
+		altInfo, err := services.DecodeImageInfo(altPath)
+		if err != nil || altInfo.Width != 20 || altInfo.Height != 20 {
+			t.Fatalf("expected converted photo_1.jpg (20x20), got info=%+v, err=%v", altInfo, err)
+		}
+		if _, err := os.Stat(pngPath); !os.IsNotExist(err) {
+			t.Fatalf("original photo.png should be removed after conversion")
+		}
+	})
+
+	t.Run("FlatOutputSameFilename", func(t *testing.T) {
+		tmp := t.TempDir()
+		src := filepath.Join(tmp, "src")
+		out := filepath.Join(tmp, "out")
+		if err := os.MkdirAll(filepath.Join(src, "a"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(src, "b"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		writePNG(filepath.Join(src, "a", "dup.png"), 16, 16)
+		writePNG(filepath.Join(src, "b", "dup.png"), 24, 24)
+
+		opts := services.DefaultFolderBatchOptions()
+		opts.SrcDir = src
+		opts.OutDir = out
+		opts.Recursive = true
+		opts.KeepDirTree = false
+		opts.ImageOpts.Encoder = "webp"
+
+		res, err := services.BatchConvertFolder(opts, nil)
+		if err != nil || res.SuccessFiles != 2 || res.FailedFiles != 0 {
+			t.Fatalf("unexpected result: %+v, err=%v", res, err)
+		}
+		entries, err := os.ReadDir(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 2 {
+			t.Fatalf("expected 2 distinct output files, got %d", len(entries))
+		}
+	})
+
+	t.Run("ReplaceOriginalUppercaseExt", func(t *testing.T) {
+		dir := t.TempDir()
+		upperJPG := filepath.Join(dir, "PHOTO.JPG")
+		writeJPG(upperJPG, 32, 24)
+
+		opts := services.DefaultFolderBatchOptions()
+		opts.SrcDir = dir
+		opts.ReplaceOriginal = true
+		opts.SkipSameFormat = false
+		opts.ImageOpts.Encoder = "jpg"
+
+		res, err := services.BatchConvertFolder(opts, nil)
+		if err != nil || res.SuccessFiles != 1 || res.FailedFiles != 0 {
+			t.Fatalf("unexpected result: %+v, err=%v", res, err)
+		}
+		targetPath := filepath.Join(dir, "PHOTO.jpg")
+		info, err := services.DecodeImageInfo(targetPath)
+		if err != nil || info.Width != 32 || info.Height != 24 {
+			t.Fatalf("converted PHOTO.jpg missing or corrupted: info=%+v, err=%v", info, err)
+		}
+	})
 }

@@ -24,4 +24,3 @@ func ConvertBase(inNo string, inBase, outBase int) (string, error) {
 
 	return strings.ToUpper(bi.Text(outBase)), nil
 }
-

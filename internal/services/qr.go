@@ -14,11 +14,11 @@ import (
 	"github.com/disintegration/imaging"
 	"github.com/makiuchi-d/gozxing"
 	gozxingqr "github.com/makiuchi-d/gozxing/qrcode"
+	"github.com/welllog/golib/randz"
+	"github.com/welllog/golib/strz"
 	qrcode "github.com/yeqown/go-qrcode/v2"
 	"github.com/yeqown/go-qrcode/writer/standard"
 	"github.com/yeqown/go-qrcode/writer/standard/shapes"
-	"github.com/welllog/golib/randz"
-	"github.com/welllog/golib/strz"
 )
 
 var fileNameReplacer = strings.NewReplacer(
@@ -38,6 +38,19 @@ var fileNameReplacer = strings.NewReplacer(
 func sanitizeFileName(str string) string {
 	str = strings.TrimSpace(str)
 	return fileNameReplacer.Replace(str)
+}
+
+func isValidHexColor(s string) bool {
+	if len(s) != 7 || s[0] != '#' {
+		return false
+	}
+	for i := 1; i < 7; i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // QrShapeStyle defines the visual appearance of QR code blocks.
@@ -158,12 +171,15 @@ func QrGenerate(opts QrGenerateOptions) (*QrGenerateResult, error) {
 		logoImg = openedLogo
 	}
 
-	// 3. Normalize foreground color (default to classic black #000000)
+	// 3. Normalize and strictly validate foreground color (default to #000000)
 	fgHex := strings.TrimSpace(opts.FgColor)
 	if fgHex == "" {
 		fgHex = "#000000"
 	} else if !strings.HasPrefix(fgHex, "#") {
 		fgHex = "#" + fgHex
+	}
+	if !isValidHexColor(fgHex) {
+		return nil, errors.New("前景色格式无效，请输入 6 位十六进制色值（如 #000000）")
 	}
 
 	buildStandardWriterOpts := func(isJPEG bool) []standard.ImageOption {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"image/gif"
 	"image/png"
 	"io"
@@ -16,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	webp "github.com/SeriousBug/webp-go-pure/std"
 	"github.com/disintegration/gift"
@@ -59,53 +57,53 @@ type ImageInfo struct {
 }
 
 type ImageOptions struct {
-	Op                   int
-	Encoder              string
-	OutPath              string
-	Width                int
-	Height               int
-	Percent              int
-	JpgQuality           int
-	PngCompression       int
-	GifNumColors         int
-	GifDropRate          int
-	GifDrawOnBefore      bool
-	WebpLossless         bool
-	WebpQuality          int
-	AvifQuality          int
-	AvifQualityAlpha     int
-	AvifSpeed            int
-	AvifEncoder          string
-	HeicQuality          int
-	HeicLossless         bool
-	JxlQuality           int
-	JxlLossless          bool
-	CropX                int
-	CropY                int
-	CropWidth            int
-	CropHeight           int
+	Op               int
+	Encoder          string
+	OutPath          string
+	Width            int
+	Height           int
+	Percent          int
+	JpgQuality       int
+	PngCompression   int
+	GifNumColors     int
+	GifDropRate      int
+	GifDrawOnBefore  bool
+	WebpLossless     bool
+	WebpQuality      int
+	AvifQuality      int
+	AvifQualityAlpha int
+	AvifSpeed        int
+	AvifEncoder      string
+	HeicQuality      int
+	HeicLossless     bool
+	JxlQuality       int
+	JxlLossless      bool
+	CropX            int
+	CropY            int
+	CropWidth        int
+	CropHeight       int
 }
 
 func DefaultImageOptions() ImageOptions {
 	return ImageOptions{
-		Op:                   OpOriginal,
-		Encoder:              "png",
-		Percent:              100,
-		JpgQuality:           95,
-		PngCompression:       0,
-		GifNumColors:         256,
-		GifDropRate:          0,
-		GifDrawOnBefore:      false,
-		WebpLossless:         false,
-		WebpQuality:          90,
-		AvifQuality:          60,
-		AvifQualityAlpha:     60,
-		AvifSpeed:            10,
-		AvifEncoder:          "auto",
-		HeicQuality:          60,
-		HeicLossless:         false,
-		JxlQuality:           90,
-		JxlLossless:          false,
+		Op:               OpOriginal,
+		Encoder:          "png",
+		Percent:          100,
+		JpgQuality:       95,
+		PngCompression:   0,
+		GifNumColors:     256,
+		GifDropRate:      0,
+		GifDrawOnBefore:  false,
+		WebpLossless:     false,
+		WebpQuality:      90,
+		AvifQuality:      60,
+		AvifQualityAlpha: 60,
+		AvifSpeed:        10,
+		AvifEncoder:      "auto",
+		HeicQuality:      60,
+		HeicLossless:     false,
+		JxlQuality:       90,
+		JxlLossless:      false,
 	}
 }
 
@@ -182,7 +180,6 @@ func DecodeImageInfo(pathName string) (*ImageInfo, error) {
 	}
 	defer f.Close()
 
-	mimetype.SetLimit(16)
 	mTyp, err := mimetype.DetectReader(f)
 	if err != nil {
 		return nil, err
@@ -249,7 +246,6 @@ func TransformImage(srcPath string, opts ImageOptions) (string, error) {
 	}
 	defer f.Close()
 
-	mimetype.SetLimit(16)
 	mTyp, err := mimetype.DetectReader(f)
 	if err != nil {
 		return "", fmt.Errorf("检测格式失败: %w", err)
@@ -261,7 +257,12 @@ func TransformImage(srcPath string, opts ImageOptions) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("创建输出文件失败: %w", err)
 	}
-	defer of.Close()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = of.Close()
+		}
+	}()
 
 	// Special handling for animated GIF when target is GIF
 	if mTyp.String() == "image/gif" && strings.ToLower(opts.Encoder) == "gif" {
@@ -269,8 +270,15 @@ func TransformImage(srcPath string, opts ImageOptions) (string, error) {
 		if err == nil && len(gifImg.Image) > 1 {
 			gifImg = cropGif(gifImg, &opts)
 			if err := gif.EncodeAll(of, gifImg); err != nil {
+				_ = of.Close()
+				closed = true
 				_ = os.Remove(outputName)
 				return "", fmt.Errorf("编码 GIF 失败: %w", err)
+			}
+			closed = true
+			if err := of.Close(); err != nil {
+				_ = os.Remove(outputName)
+				return "", fmt.Errorf("保存 GIF 文件失败: %w", err)
 			}
 			return outputName, nil
 		}
@@ -280,6 +288,8 @@ func TransformImage(srcPath string, opts ImageOptions) (string, error) {
 	var img image.Image
 	img, err = decodeStaticImage(f, mTyp.String())
 	if err != nil {
+		_ = of.Close()
+		closed = true
 		_ = os.Remove(outputName)
 		return "", fmt.Errorf("解码图片失败: %w", err)
 	}
@@ -290,8 +300,16 @@ func TransformImage(srcPath string, opts ImageOptions) (string, error) {
 
 	// Save with specific encoder
 	if err := encodeImage(of, img, &opts); err != nil {
+		_ = of.Close()
+		closed = true
 		_ = os.Remove(outputName)
 		return "", fmt.Errorf("编码文件失败: %w", err)
+	}
+
+	closed = true
+	if err := of.Close(); err != nil {
+		_ = os.Remove(outputName)
+		return "", fmt.Errorf("保存输出文件失败: %w", err)
 	}
 
 	return outputName, nil
@@ -401,31 +419,47 @@ func ConvertImageTo(srcPath, destPath string, opts ImageOptions) error {
 		return fmt.Errorf("创建目标目录失败: %w", err)
 	}
 
-	actualDest := destPath
-	isSame := false
-	if cleanSrc, cleanDst := filepath.Clean(srcPath), filepath.Clean(destPath); cleanSrc == cleanDst {
-		isSame = true
-		actualDest = filepath.Join(destDir, fmt.Sprintf(".otool_tmp_%d_%s", time.Now().UnixNano(), filepath.Base(destPath)))
-	}
-
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return fmt.Errorf("打开图片失败: %w", err)
 	}
 	defer f.Close()
 
-	mimetype.SetLimit(16)
 	mTyp, err := mimetype.DetectReader(f)
 	if err != nil {
 		return fmt.Errorf("检测格式失败: %w", err)
 	}
 	_, _ = f.Seek(0, io.SeekStart)
 
-	of, err := os.Create(actualDest)
+	of, err := os.CreateTemp(destDir, ".otool_tmp_*")
 	if err != nil {
-		return fmt.Errorf("创建输出文件失败: %w", err)
+		return fmt.Errorf("创建临时输出文件失败: %w", err)
 	}
-	defer of.Close()
+	tmpPath := of.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = of.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	finalize := func() error {
+		if err := of.Sync(); err != nil {
+			return fmt.Errorf("刷新输出文件失败: %w", err)
+		}
+		if err := of.Chmod(0644); err != nil {
+			return fmt.Errorf("设置文件权限失败: %w", err)
+		}
+		if err := of.Close(); err != nil {
+			return fmt.Errorf("关闭输出文件失败: %w", err)
+		}
+		if err := os.Rename(tmpPath, destPath); err != nil {
+			return fmt.Errorf("写入目标文件失败: %w", err)
+		}
+		committed = true
+		return nil
+	}
 
 	// Special handling for animated GIF when target is GIF
 	if mTyp.String() == "image/gif" && strings.ToLower(opts.Encoder) == "gif" {
@@ -433,15 +467,10 @@ func ConvertImageTo(srcPath, destPath string, opts ImageOptions) error {
 		if err == nil && len(gifImg.Image) > 1 {
 			gifImg = cropGif(gifImg, &opts)
 			if err := gif.EncodeAll(of, gifImg); err != nil {
-				_ = of.Close()
-				_ = os.Remove(actualDest)
 				return fmt.Errorf("编码 GIF 失败: %w", err)
 			}
-			_ = of.Close()
-			if isSame {
-				return os.Rename(actualDest, destPath)
-			}
-			return nil
+			_ = f.Close()
+			return finalize()
 		}
 		_, _ = f.Seek(0, io.SeekStart)
 	}
@@ -449,8 +478,6 @@ func ConvertImageTo(srcPath, destPath string, opts ImageOptions) error {
 	var img image.Image
 	img, err = decodeStaticImage(f, mTyp.String())
 	if err != nil {
-		_ = of.Close()
-		_ = os.Remove(actualDest)
 		return fmt.Errorf("解码图片失败: %w", err)
 	}
 	_ = f.Close()
@@ -460,16 +487,10 @@ func ConvertImageTo(srcPath, destPath string, opts ImageOptions) error {
 
 	// Save with specific encoder
 	if err := encodeImage(of, img, &opts); err != nil {
-		_ = of.Close()
-		_ = os.Remove(actualDest)
 		return fmt.Errorf("编码文件失败: %w", err)
 	}
 
-	_ = of.Close()
-	if isSame {
-		return os.Rename(actualDest, destPath)
-	}
-	return nil
+	return finalize()
 }
 
 func normalizeExt(enc string) string {
@@ -541,43 +562,55 @@ func BatchConvertFolder(
 		delOrig bool
 	}
 
+	// Pre-reserve destinations to avoid silent overwrites when multiple source files
+	// map to the same output path (e.g. photo.png + photo.jpg -> photo.jpg, or flat output).
+	usedDest := make(map[string]string, len(files))
+	if opts.ReplaceOriginal {
+		for _, f := range files {
+			cleanSrc := filepath.Clean(f)
+			baseName := strings.TrimSuffix(filepath.Base(f), filepath.Ext(f))
+			naturalDest := filepath.Clean(filepath.Join(filepath.Dir(f), baseName+targetExt))
+			if strings.EqualFold(cleanSrc, naturalDest) {
+				usedDest[strings.ToLower(cleanSrc)] = cleanSrc
+			}
+		}
+	}
+
 	var tasks []taskItem
 	for _, f := range files {
+		cleanSrc := filepath.Clean(f)
 		srcExt := strings.ToLower(filepath.Ext(f))
 		isSameFormat := (srcExt == targetExt) || (targetExt == ".jpg" && srcExt == ".jpeg") || (targetExt == ".tiff" && srcExt == ".tif")
 
+		if opts.SkipSameFormat && isSameFormat && opts.ReplaceOriginal {
+			// 替换模式下，同格式文件完全忽略，并保留其磁盘路径不被其他同名异后缀文件覆盖
+			usedDest[strings.ToLower(cleanSrc)] = cleanSrc
+			res.SkippedFiles++
+			tasks = append(tasks, taskItem{src: f, isSkip: true})
+			continue
+		}
+
 		baseName := strings.TrimSuffix(filepath.Base(f), filepath.Ext(f))
 		var destPath string
-		delOrig := false
-
 		if opts.ReplaceOriginal {
 			destPath = filepath.Join(filepath.Dir(f), baseName+targetExt)
-			if filepath.Clean(f) != filepath.Clean(destPath) {
-				delOrig = true
-			}
+		} else if opts.KeepDirTree {
+			rel, _ := filepath.Rel(opts.SrcDir, f)
+			relDir := filepath.Dir(rel)
+			destPath = filepath.Join(opts.OutDir, relDir, baseName+targetExt)
 		} else {
-			if opts.KeepDirTree {
-				rel, _ := filepath.Rel(opts.SrcDir, f)
-				relDir := filepath.Dir(rel)
-				destPath = filepath.Join(opts.OutDir, relDir, baseName+targetExt)
-			} else {
-				destPath = filepath.Join(opts.OutDir, baseName+targetExt)
-			}
+			destPath = filepath.Join(opts.OutDir, baseName+targetExt)
 		}
+
+		destPath = reserveUniqueDest(usedDest, destPath, cleanSrc)
 
 		if opts.SkipSameFormat && isSameFormat {
-			if opts.ReplaceOriginal {
-				// 替换模式下，同格式文件完全忽略，无需任何处理
-				res.SkippedFiles++
-				tasks = append(tasks, taskItem{src: f, isSkip: true})
-				continue
-			} else {
-				// 另存新目录模式下，免重新转码压缩，直接复制文件到新目录对应层级
-				tasks = append(tasks, taskItem{src: f, dest: destPath, isCopy: true})
-				continue
-			}
+			// 另存新目录模式下，免重新转码压缩，直接复制文件到新目录对应层级
+			tasks = append(tasks, taskItem{src: f, dest: destPath, isCopy: true})
+			continue
 		}
 
+		delOrig := opts.ReplaceOriginal && cleanSrc != filepath.Clean(destPath)
 		tasks = append(tasks, taskItem{src: f, dest: destPath, isSkip: false, delOrig: delOrig})
 	}
 
@@ -622,7 +655,7 @@ func BatchConvertFolder(
 				if task.isCopy {
 					res.CopiedFiles++
 				}
-				if task.delOrig {
+				if task.delOrig && !isSamePhysicalFile(task.src, task.dest) {
 					_ = os.Remove(task.src)
 				}
 			}
@@ -640,6 +673,37 @@ func BatchConvertFolder(
 
 	wg.Wait()
 	return res, nil
+}
+
+func isSamePhysicalFile(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	fiA, errA := os.Stat(a)
+	fiB, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return os.SameFile(fiA, fiB)
+}
+
+func reserveUniqueDest(used map[string]string, destPath, srcPath string) string {
+	clean := filepath.Clean(destPath)
+	key := strings.ToLower(clean)
+	if owner, exists := used[key]; !exists || owner == srcPath {
+		used[key] = srcPath
+		return clean
+	}
+	ext := filepath.Ext(clean)
+	stem := strings.TrimSuffix(clean, ext)
+	for i := 1; ; i++ {
+		cand := fmt.Sprintf("%s_%d%s", stem, i, ext)
+		ckey := strings.ToLower(cand)
+		if _, exists := used[ckey]; !exists {
+			used[ckey] = srcPath
+			return cand
+		}
+	}
 }
 
 func OutImageName(name string, opts ImageOptions) string {
@@ -688,12 +752,24 @@ func applyCrop(img image.Image, opts *ImageOptions) image.Image {
 	case OpOriginal:
 		return img
 	case OpFixedWH:
+		if opts.Width <= 0 || opts.Height <= 0 {
+			return img
+		}
 		return imaging.Fill(img, opts.Width, opts.Height, imaging.Center, imaging.Lanczos)
 	case OpFixedWidth:
+		if opts.Width <= 0 {
+			return img
+		}
 		return imaging.Resize(img, opts.Width, 0, imaging.Lanczos)
 	case OpFixedHeight:
+		if opts.Height <= 0 {
+			return img
+		}
 		return imaging.Resize(img, 0, opts.Height, imaging.Lanczos)
 	case OpPercentage:
+		if opts.Percent <= 0 {
+			return img
+		}
 		w := math.Ceil(float64(img.Bounds().Dx()) * float64(opts.Percent) / 100)
 		h := math.Ceil(float64(img.Bounds().Dy()) * float64(opts.Percent) / 100)
 		return imaging.Fill(img, int(w), int(h), imaging.Center, imaging.Lanczos)
@@ -704,17 +780,17 @@ func applyCrop(img image.Image, opts *ImageOptions) image.Image {
 		}
 		return imaging.Crop(img, rect)
 	case OpMaxWidth:
-		if img.Bounds().Dx() <= opts.Width {
+		if opts.Width <= 0 || img.Bounds().Dx() <= opts.Width {
 			return img
 		}
 		return imaging.Resize(img, opts.Width, 0, imaging.Lanczos)
 	case OpMaxHeight:
-		if img.Bounds().Dy() <= opts.Height {
+		if opts.Height <= 0 || img.Bounds().Dy() <= opts.Height {
 			return img
 		}
 		return imaging.Resize(img, 0, opts.Height, imaging.Lanczos)
 	case OpMaxWH:
-		if img.Bounds().Dx() <= opts.Width && img.Bounds().Dy() <= opts.Height {
+		if opts.Width <= 0 || opts.Height <= 0 || (img.Bounds().Dx() <= opts.Width && img.Bounds().Dy() <= opts.Height) {
 			return img
 		}
 		return imaging.Fit(img, opts.Width, opts.Height, imaging.Lanczos)
@@ -738,29 +814,37 @@ func cropGif(g *gif.GIF, opts *ImageOptions) *gif.GIF {
 	switch opts.Op {
 	case OpOriginal:
 	case OpFixedWH:
-		filters = append(filters, gift.ResizeToFill(opts.Width, opts.Height, gift.NearestNeighborResampling, gift.CenterAnchor))
+		if opts.Width > 0 && opts.Height > 0 {
+			filters = append(filters, gift.ResizeToFill(opts.Width, opts.Height, gift.NearestNeighborResampling, gift.CenterAnchor))
+		}
 	case OpFixedWidth:
-		filters = append(filters, gift.Resize(opts.Width, 0, gift.NearestNeighborResampling))
+		if opts.Width > 0 {
+			filters = append(filters, gift.Resize(opts.Width, 0, gift.NearestNeighborResampling))
+		}
 	case OpFixedHeight:
-		filters = append(filters, gift.Resize(0, opts.Height, gift.NearestNeighborResampling))
+		if opts.Height > 0 {
+			filters = append(filters, gift.Resize(0, opts.Height, gift.NearestNeighborResampling))
+		}
 	case OpPercentage:
-		w := math.Ceil(float64(g.Config.Width) * float64(opts.Percent) / 100)
-		h := math.Ceil(float64(g.Config.Height) * float64(opts.Percent) / 100)
-		filters = append(filters, gift.ResizeToFill(int(w), int(h), gift.NearestNeighborResampling, gift.CenterAnchor))
+		if opts.Percent > 0 {
+			w := math.Ceil(float64(g.Config.Width) * float64(opts.Percent) / 100)
+			h := math.Ceil(float64(g.Config.Height) * float64(opts.Percent) / 100)
+			filters = append(filters, gift.ResizeToFill(int(w), int(h), gift.NearestNeighborResampling, gift.CenterAnchor))
+		}
 	case OpCustomCrop:
 		if rect, ok := customCropRect(image.Rect(0, 0, g.Config.Width, g.Config.Height), opts); ok {
 			filters = append(filters, gift.Crop(rect))
 		}
 	case OpMaxWidth:
-		if g.Config.Width > opts.Width {
+		if opts.Width > 0 && g.Config.Width > opts.Width {
 			filters = append(filters, gift.Resize(opts.Width, 0, gift.NearestNeighborResampling))
 		}
 	case OpMaxHeight:
-		if g.Config.Height > opts.Height {
+		if opts.Height > 0 && g.Config.Height > opts.Height {
 			filters = append(filters, gift.Resize(0, opts.Height, gift.NearestNeighborResampling))
 		}
 	case OpMaxWH:
-		if g.Config.Width > opts.Width || g.Config.Height > opts.Height {
+		if opts.Width > 0 && opts.Height > 0 && (g.Config.Width > opts.Width || g.Config.Height > opts.Height) {
 			filters = append(filters, gift.ResizeToFit(opts.Width, opts.Height, gift.NearestNeighborResampling))
 		}
 	}
@@ -768,8 +852,8 @@ func cropGif(g *gif.GIF, opts *ImageOptions) *gif.GIF {
 	filter := gift.New(filters...)
 	delay := 0
 	firstFrame := g.Image[0]
-	g.Config.Width = filter.Bounds(firstFrame.Bounds()).Dx()
-	g.Config.Height = filter.Bounds(firstFrame.Bounds()).Dy()
+	c.Config.Width = filter.Bounds(firstFrame.Bounds()).Dx()
+	c.Config.Height = filter.Bounds(firstFrame.Bounds()).Dy()
 
 	if opts.GifDrawOnBefore {
 		tmp := image.NewNRGBA(firstFrame.Bounds())
@@ -901,24 +985,4 @@ func isOpaque(m image.Image) bool {
 		}
 	}
 	return true
-}
-
-func extractPalette(img image.Image) color.Palette {
-	bounds := img.Bounds()
-	palette := make(color.Palette, 0, 256)
-	colorMap := make(map[color.Color]struct{})
-
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			c := img.At(x, y)
-			if _, exists := colorMap[c]; !exists {
-				colorMap[c] = struct{}{}
-				palette = append(palette, c)
-				if len(palette) >= 256 {
-					return palette
-				}
-			}
-		}
-	}
-	return palette
 }
