@@ -16,6 +16,7 @@ func PageHeader(c *ui.Context, title string, subtitle string, extra func()) {
 		AlignItems(ui.Center).
 		Justify(ui.SpaceBetween).
 		Gap(12).
+		Wrap().
 		Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(17).Bold().TextColor(p.Text)

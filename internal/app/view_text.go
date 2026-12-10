@@ -73,7 +73,13 @@ func (a *App) viewText(c *ui.Context) {
 
 	ui.Column(c).Gap(14).Children(func() {
 		PageHeader(c, "文本编解码", "对称加密、编码转换、大小写处理与消息摘要", func() {
-			StatusBadge(c, curOptName, BadgeAccent)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				StatusBadge(c, curOptName, BadgeAccent)
+				if ui.Button(c, "重置本页").Clicked() {
+					a.resetTextState()
+					c.Toast("已重置文本编解码状态")
+				}
+			})
 		})
 
 		// 1. Top Split: Input (Left) & Output (Right)

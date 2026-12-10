@@ -1010,7 +1010,12 @@ func (a *App) viewDedup(c *ui.Context) {
 	}
 
 	ui.Column(c).Gap(14).Children(func() {
-		PageHeader(c, "照片去重", "本地与 WebDAV 相册的相似连拍及精确重复检测", nil)
+		PageHeader(c, "照片去重", "本地与 WebDAV 相册的相似连拍及精确重复检测", func() {
+			if ui.Button(c, "重置扫描").Disabled(a.dedupIsScanning || a.dedupIsDeleting).Clicked() {
+				a.resetDedupSession()
+				c.Toast("已重置扫描结果与检测参数")
+			}
+		})
 
 		if a.dedupProfilesLoadErr != "" {
 			AlertBanner(c, BadgeDanger, "配置文件读取失败",

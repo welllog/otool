@@ -31,7 +31,12 @@ func (a *App) viewFile(c *ui.Context) {
 	p := a.palette(c)
 
 	ui.Column(c).Gap(14).Children(func() {
-		PageHeader(c, "文件编解码", "本地文件 AES-256 原地加解密与哈希校验值计算", nil)
+		PageHeader(c, "文件编解码", "本地文件 AES-256 原地加解密与哈希校验值计算", func() {
+			if ui.Button(c, "重置本页").Disabled(a.fileIsProcessing).Clicked() {
+				a.resetFileState()
+				c.Toast("已重置文件编解码状态")
+			}
+		})
 
 		// 1. Mode Card
 		Card(c, "处理模式", IconFile, nil, func() {

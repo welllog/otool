@@ -75,9 +75,25 @@ func (a *App) viewQRCode(c *ui.Context) {
 	p := a.palette(c)
 
 	ui.Column(c).Gap(14).Children(func() {
+		qrEncodeReset := false
 		PageHeader(c, "二维码工具", "本地离线解析与自定义样式二维码生成", func() {
-			ui.Segmented(c, &a.qrTab, "解析二维码", "生成二维码").
-				Label("QR Code Mode")
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Segmented(c, &a.qrTab, "解析二维码", "生成二维码").
+					Label("QR Code Mode")
+				if a.qrTab == 0 {
+					disabled := a.qrIsDecoding || (a.qrDecodeFile == "" && a.qrDecodeText == "")
+					if ui.Button(c, "清空结果").Disabled(disabled).Clicked() {
+						a.resetQRDecodeState()
+						c.Toast("已清空解析结果")
+					}
+				} else {
+					if ui.Button(c, "重置参数").Clicked() {
+						a.resetQREncodeState()
+						qrEncodeReset = true
+						c.Toast("已重置二维码生成参数")
+					}
+				}
+			})
 		})
 
 		if a.qrTab == 0 {
@@ -426,7 +442,10 @@ func (a *App) viewQRCode(c *ui.Context) {
 							ui.Column(c).Gap(6).Children(func() {
 								SectionLabel(c, "输出尺寸")
 								ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-									ui.NumberInput(c, &a.qrSize, 64, 1024, 32).Width(124)
+									szVal := a.qrSize
+									if ui.NumberInput(c, &szVal, 64, 1024, 32).Width(124).Changed() && !qrEncodeReset {
+										a.qrSize = szVal
+									}
 
 									ui.Text(c, "常用:").FontSize(11).TextColor(p.TextMuted)
 									for _, sz := range []float64{256, 512, 1024} {

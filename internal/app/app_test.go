@@ -989,3 +989,166 @@ func TestDedupFileStillMatchesRejectsMissingContentHash(t *testing.T) {
 		t.Fatal("expected missing ContentHash to be rejected")
 	}
 }
+
+func TestAppResetStates(t *testing.T) {
+	app := NewApp()
+	defPath := defaultUserPath()
+	defImgOpts := services.DefaultImageOptions()
+
+	// 1. Text reset
+	app.textIn = "abc"
+	app.textOut = "xyz"
+	app.textOpt = "md5"
+	app.textSecretKey = "k"
+	app.textSecretVisible = true
+	app.textCheckHmac = true
+	app.resetTextState()
+	if app.textIn != "" || app.textOut != "" || app.textOpt != "opensslAesEnc" || app.textSecretKey != "" || app.textSecretVisible || app.textCheckHmac {
+		t.Fatalf("resetTextState did not restore defaults: %+v", app.textOpt)
+	}
+
+	// 2. File reset (with processing guard)
+	app.filePath = "/tmp/a.bin"
+	app.fileOpt = "sha256"
+	app.fileSecretKey = "sec"
+	app.fileOutText = "deadbeef"
+	app.fileShowProgress = true
+	app.fileProgress = 42
+	app.fileIsProcessing = true
+	app.resetFileState()
+	if app.filePath != "/tmp/a.bin" {
+		t.Fatal("resetFileState must be a no-op while fileIsProcessing is true")
+	}
+	app.fileIsProcessing = false
+	app.resetFileState()
+	if app.filePath != "" || app.fileOpt != "encrypt" || app.fileSecretKey != "" || app.fileOutText != "" || app.fileShowProgress || app.fileProgress != 0 {
+		t.Fatal("resetFileState did not restore defaults")
+	}
+
+	// 3. Conversion reset
+	app.convInText = "FF"
+	app.convInBase = 16
+	app.convOutBase = 2
+	app.convInSelectStr = "16 进制"
+	app.convOutSelectStr = "2 进制"
+	app.convHasError = true
+	app.resetConversionState()
+	if app.convInText != "255" || app.convInBase != 10 || app.convOutBase != 16 || app.convOutText != "FF" || app.convHasError {
+		t.Fatal("resetConversionState did not restore defaults")
+	}
+
+	// 4. QR decode & encode reset
+	app.qrDecodeFile = "/tmp/qr.png"
+	app.qrDecodeText = "https://example.com"
+	app.qrIsDecoding = true
+	app.resetQRDecodeState()
+	if app.qrDecodeFile != "/tmp/qr.png" {
+		t.Fatal("resetQRDecodeState must be a no-op while qrIsDecoding is true")
+	}
+	app.qrIsDecoding = false
+	app.resetQRDecodeState()
+	if app.qrDecodeFile != "" || app.qrDecodeText != "" || app.qrDecodeThumb != nil {
+		t.Fatal("resetQRDecodeState did not clear decode state")
+	}
+
+	app.qrEncodeText = "hello"
+	app.qrStyle = 2
+	app.qrRecover = 3
+	app.qrFormat = "svg"
+	app.qrFgColor = "#1e40af"
+	app.qrSize = 512
+	app.qrLogoPath = "/tmp/logo.png"
+	app.qrSavePath = "/tmp"
+	app.qrLastSavedName = "qr.svg"
+	app.resetQREncodeState()
+	if app.qrEncodeText != "" || app.qrStyle != 0 || app.qrRecover != 1 || app.qrFormat != "png" ||
+		app.qrFgColor != "#000000" || app.qrSize != 256 || app.qrLogoPath != "" || app.qrSavePath != defPath || app.qrLastSavedName != "" {
+		t.Fatal("resetQREncodeState did not restore defaults")
+	}
+
+	// 5. Image encoder-only reset preserves resize/crop & output path
+	app.imgOpts.Op = services.OpCustomCrop
+	app.imgOpts.CropX = 10
+	app.imgOpts.CropY = 20
+	app.imgOpts.CropWidth = 300
+	app.imgOpts.CropHeight = 400
+	app.imgOpts.Encoder = "avif"
+	app.imgOpts.AvifQuality = 33
+	app.resetImageEncoderOpts()
+	if app.imgOpts.Encoder != defImgOpts.Encoder || app.imgOpts.AvifQuality != defImgOpts.AvifQuality {
+		t.Fatal("resetImageEncoderOpts did not reset encoder options")
+	}
+	if app.imgOpts.Op != services.OpCustomCrop || app.imgOpts.CropWidth != 300 || app.imgOpts.CropHeight != 400 {
+		t.Fatal("resetImageEncoderOpts must preserve resize/crop options")
+	}
+
+	// 6. Image fine & folder reset (with processing guards)
+	app.imgFiles = []string{"/tmp/a.png", "/tmp/b.png"}
+	app.imgInfos = []*services.ImageInfo{
+		{Path: "/tmp/a.png", Width: 1000, Height: 800},
+		{Path: "/tmp/b.png", Width: 500, Height: 400},
+	}
+	app.imgThumbs = []*ui.Bitmap{nil, nil}
+	app.imgOpts.CropX = 50
+	app.imgOpts.CropY = 60
+	app.imgOpts.CropWidth = 300
+	app.imgOpts.CropHeight = 200
+	app.removeImage(0)
+	if len(app.imgFiles) != 1 || app.imgOpts.Width != 500 || app.imgOpts.Height != 400 ||
+		app.imgOpts.CropX != 0 || app.imgOpts.CropY != 0 || app.imgOpts.CropWidth != 500 || app.imgOpts.CropHeight != 400 {
+		t.Fatal("removeImage(0) must sync dimensions and reset crop origin to the new first image")
+	}
+	app.imgOutPath = "/tmp/out"
+	app.imgShowProgress = true
+	app.imgIsProcessing = true
+	app.resetImageFineState()
+	if len(app.imgFiles) != 1 {
+		t.Fatal("resetImageFineState must be a no-op while imgIsProcessing is true")
+	}
+	app.imgIsProcessing = false
+	app.resetImageFineState()
+	if len(app.imgFiles) != 0 || app.imgOpts.Op != defImgOpts.Op || app.imgOpts.CropWidth != 0 || app.imgOutPath != defPath || app.imgShowProgress {
+		t.Fatal("resetImageFineState did not restore defaults")
+	}
+
+	app.folderSrcPath = "/tmp/src"
+	app.folderOutPath = "/tmp/out"
+	app.folderOutCustom = true
+	app.folderReplaceOrig = true
+	app.folderRecursive = false
+	app.folderShowProgress = true
+	app.folderSuccessCount = 5
+	app.folderIsProcessing = true
+	app.resetImageFolderState()
+	if app.folderSrcPath != "/tmp/src" {
+		t.Fatal("resetImageFolderState must be a no-op while folderIsProcessing is true")
+	}
+	app.folderIsProcessing = false
+	app.resetImageFolderState()
+	if app.folderSrcPath != "" || app.folderOutPath != "" || app.folderReplaceOrig || !app.folderRecursive || !app.folderSkipSame || !app.folderKeepTree || app.folderShowProgress || app.folderSuccessCount != 0 {
+		t.Fatal("resetImageFolderState did not restore defaults")
+	}
+
+	// 7. Dedup session reset clears results & scan opts but preserves TargetDir & profiles
+	app.dedupProfiles = defaultDedupProfiles()
+	app.dedupScanOpts.TargetDir = "/tmp/photos"
+	app.dedupScanOpts.Recursive = false
+	app.dedupScanOpts.ReadOnly = true
+	app.dedupSelectedModeIdx = 1
+	app.dedupSelectedDistanceIdx = 2
+	app.dedupGroups = []*dedup.DuplicateGroup{{GroupID: "g1"}}
+	app.dedupSelectedDeleteCount = 2
+	app.dedupIsScanning = true
+	app.resetDedupSession()
+	if len(app.dedupGroups) != 1 {
+		t.Fatal("resetDedupSession must be a no-op while dedupIsScanning is true")
+	}
+	app.dedupIsScanning = false
+	app.resetDedupSession()
+	if len(app.dedupGroups) != 0 || app.dedupSelectedDeleteCount != 0 || app.dedupSelectedModeIdx != 0 || app.dedupSelectedDistanceIdx != 1 || app.dedupScanOpts.ReadOnly {
+		t.Fatal("resetDedupSession did not restore session defaults")
+	}
+	if app.dedupScanOpts.TargetDir != "/tmp/photos" || app.dedupProfiles == nil {
+		t.Fatal("resetDedupSession must preserve TargetDir and loaded profiles")
+	}
+}

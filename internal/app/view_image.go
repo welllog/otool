@@ -84,7 +84,19 @@ var avifEncoderOptions = []struct {
 func (a *App) viewImage(c *ui.Context) {
 	ui.Column(c).Gap(14).Children(func() {
 		PageHeader(c, "图片处理", "缩放、可视化裁剪、现代格式转换与文件夹全量批处理", func() {
-			ui.Segmented(c, &a.imgTab, "精细处理与裁剪", "文件夹批处理")
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Segmented(c, &a.imgTab, "精细处理与裁剪", "文件夹批处理")
+				busy := (a.imgTab == 0 && a.imgIsProcessing) || (a.imgTab == 1 && a.folderIsProcessing)
+				if ui.Button(c, "重置本页").Disabled(busy).Clicked() {
+					if a.imgTab == 0 {
+						a.resetImageFineState()
+						c.Toast("已重置精细处理状态与参数")
+					} else {
+						a.resetImageFolderState()
+						c.Toast("已重置文件夹批处理状态与参数")
+					}
+				}
+			})
 		})
 
 		if a.imgTab == 0 {
@@ -104,6 +116,7 @@ func (a *App) viewImageFine(c *ui.Context) {
 			if len(a.imgFiles) > 0 {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if ui.Button(c, "清空列表").Disabled(a.imgIsProcessing).Clicked() {
+						a.imgListGen.Add(1)
 						a.imgFiles = nil
 						a.imgInfos = nil
 						a.imgThumbs = nil
@@ -199,15 +212,17 @@ func (a *App) viewImageFine(c *ui.Context) {
 		ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 			// Resize Card
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+				sizeReset := false
 				Card(c, "尺寸调整", nil, func() {
 					if len(a.imgInfos) > 0 {
-						if ui.Button(c, "重置原图尺寸").Clicked() {
+						if ui.Button(c, "重置原图尺寸").Disabled(a.imgIsProcessing).Clicked() {
 							a.imgOpts.Width = a.imgInfos[0].Width
 							a.imgOpts.Height = a.imgInfos[0].Height
 							a.imgOpts.Percent = 100
 							a.resetCropSelection()
 							a.imgOpts.CropWidth = a.imgInfos[0].Width
 							a.imgOpts.CropHeight = a.imgInfos[0].Height
+							sizeReset = true
 							c.Toast("已重置尺寸参数")
 						}
 					}
@@ -229,7 +244,7 @@ func (a *App) viewImageFine(c *ui.Context) {
 							ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, "宽度 (PX)").FontSize(12).Bold().TextColor(p.TextSecondary)
 								wVal := float64(a.imgOpts.Width)
-								if ui.NumberInput(c, &wVal, 1, 10000, 10).Changed() {
+								if ui.NumberInput(c, &wVal, 1, 10000, 10).Changed() && !sizeReset {
 									a.imgOpts.Width = int(wVal)
 								}
 							})
@@ -240,7 +255,7 @@ func (a *App) viewImageFine(c *ui.Context) {
 							ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, "高度 (PX)").FontSize(12).Bold().TextColor(p.TextSecondary)
 								hVal := float64(a.imgOpts.Height)
-								if ui.NumberInput(c, &hVal, 1, 10000, 10).Changed() {
+								if ui.NumberInput(c, &hVal, 1, 10000, 10).Changed() && !sizeReset {
 									a.imgOpts.Height = int(hVal)
 								}
 							})
@@ -250,7 +265,7 @@ func (a *App) viewImageFine(c *ui.Context) {
 							ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, "比例 (%)").FontSize(12).Bold().TextColor(p.TextSecondary)
 								pVal := float64(a.imgOpts.Percent)
-								if ui.NumberInput(c, &pVal, 1, 500, 5).Changed() {
+								if ui.NumberInput(c, &pVal, 1, 500, 5).Changed() && !sizeReset {
 									a.imgOpts.Percent = int(pVal)
 								}
 								ui.Textf(c, "%d%%", a.imgOpts.Percent).FontSize(12).Font("monospace").TextColor(p.AccentText)
@@ -293,13 +308,13 @@ func (a *App) viewImageFine(c *ui.Context) {
 
 										ui.Row(c).Gap(6).Wrap().Children(func() {
 											if a.imgOpts.CropWidth > 0 && a.imgOpts.CropHeight > 0 {
-												if ui.Button(c, "清除选区").Clicked() {
+												if ui.Button(c, "清除选区").Disabled(a.imgIsProcessing).Clicked() {
 													a.resetCropSelection()
 													cropCleared = true
 													c.Toast("已清除选区")
 												}
 											}
-											if ui.PrimaryButton(c, "可视化裁剪选区").Clicked() {
+											if ui.PrimaryButton(c, "可视化裁剪选区").Disabled(a.imgIsProcessing).Clicked() {
 												a.openCropModal(c)
 											}
 										})
@@ -308,18 +323,19 @@ func (a *App) viewImageFine(c *ui.Context) {
 								// Coordinate fine-tuning inputs (2x2 wrapping grid to prevent overflow)
 								ui.Text(c, "像素坐标微调").FontSize(11).TextColor(p.TextMuted)
 								ui.Column(c).Gap(8).Children(func() {
+									ignoreCropEdit := cropCleared || sizeReset
 									ui.Row(c).Gap(10).Wrap().Children(func() {
 										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
 											ui.Text(c, "X").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
 											xVal := float64(a.imgOpts.CropX)
-											if ui.NumberInput(c, &xVal, 0, 10000, 1).Changed() && !cropCleared {
+											if ui.NumberInput(c, &xVal, 0, 10000, 1).Changed() && !ignoreCropEdit {
 												a.imgOpts.CropX = int(xVal)
 											}
 										})
 										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
 											ui.Text(c, "Y").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
 											yVal := float64(a.imgOpts.CropY)
-											if ui.NumberInput(c, &yVal, 0, 10000, 1).Changed() && !cropCleared {
+											if ui.NumberInput(c, &yVal, 0, 10000, 1).Changed() && !ignoreCropEdit {
 												a.imgOpts.CropY = int(yVal)
 											}
 										})
@@ -328,14 +344,14 @@ func (a *App) viewImageFine(c *ui.Context) {
 										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
 											ui.Text(c, "W").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
 											cwVal := float64(a.imgOpts.CropWidth)
-											if ui.NumberInput(c, &cwVal, 0, 10000, 10).Changed() && !cropCleared {
+											if ui.NumberInput(c, &cwVal, 0, 10000, 10).Changed() && !ignoreCropEdit {
 												a.imgOpts.CropWidth = int(cwVal)
 											}
 										})
 										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
 											ui.Text(c, "H").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
 											chVal := float64(a.imgOpts.CropHeight)
-											if ui.NumberInput(c, &chVal, 0, 10000, 10).Changed() && !cropCleared {
+											if ui.NumberInput(c, &chVal, 0, 10000, 10).Changed() && !ignoreCropEdit {
 												a.imgOpts.CropHeight = int(chVal)
 											}
 										})
@@ -437,6 +453,8 @@ func (a *App) addImages(paths []string) {
 		unique = append(unique, p)
 	}
 
+	gen := a.imgListGen.Load()
+
 	go func() {
 		for _, p := range unique {
 			info, err := services.DecodeImageInfo(p)
@@ -445,7 +463,7 @@ func (a *App) addImages(paths []string) {
 			}
 			path := p
 			a.update(func() {
-				if slices.Contains(a.imgFiles, path) {
+				if a.imgListGen.Load() != gen || slices.Contains(a.imgFiles, path) {
 					return
 				}
 				a.imgFiles = append(a.imgFiles, path)
@@ -458,6 +476,7 @@ func (a *App) addImages(paths []string) {
 				if len(a.imgFiles) == 1 {
 					a.imgOpts.Width = info.Width
 					a.imgOpts.Height = info.Height
+					a.resetCropSelection()
 					a.imgOpts.CropWidth = info.Width
 					a.imgOpts.CropHeight = info.Height
 				}
@@ -473,6 +492,12 @@ func (a *App) removeImage(index int) {
 		a.imgThumbs = append(a.imgThumbs[:index], a.imgThumbs[index+1:]...)
 		if len(a.imgFiles) == 0 {
 			a.resetCropSelection()
+		} else if index == 0 && len(a.imgInfos) > 0 {
+			a.imgOpts.Width = a.imgInfos[0].Width
+			a.imgOpts.Height = a.imgInfos[0].Height
+			a.resetCropSelection()
+			a.imgOpts.CropWidth = a.imgInfos[0].Width
+			a.imgOpts.CropHeight = a.imgInfos[0].Height
 		}
 	}
 }
@@ -517,7 +542,13 @@ func (a *App) startBatchTransform(c *ui.Context) {
 
 func (a *App) renderEncoderSettingsCard(c *ui.Context) {
 	p := a.palette(c)
-	Card(c, "格式与编码参数", nil, nil, func() {
+	busy := (a.imgTab == 0 && a.imgIsProcessing) || (a.imgTab == 1 && a.folderIsProcessing)
+	Card(c, "格式与编码参数", nil, func() {
+		if ui.Button(c, "恢复默认参数").Disabled(busy).Clicked() {
+			a.resetImageEncoderOpts()
+			c.Toast("已恢复默认编码参数")
+		}
+	}, func() {
 		ui.Column(c).Gap(12).Children(func() {
 			SectionLabel(c, "目标保存格式")
 			ui.Row(c).Gap(6).Wrap().Children(func() {

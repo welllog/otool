@@ -47,7 +47,13 @@ func (a *App) viewConversion(c *ui.Context) {
 
 	ui.Column(c).Gap(14).Children(func() {
 		PageHeader(c, "进制转换", "支持 2 至 36 进制之间的实时解析与同步转换", func() {
-			StatusBadge(c, fmt.Sprintf("BASE %d -> %d", a.convInBase, a.convOutBase), BadgeAccent)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				StatusBadge(c, fmt.Sprintf("BASE %d -> %d", a.convInBase, a.convOutBase), BadgeAccent)
+				if ui.Button(c, "重置").Clicked() {
+					a.resetConversionState()
+					c.Toast("已重置进制转换")
+				}
+			})
 		})
 
 		// Grid of Input and Output Cards

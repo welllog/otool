@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/welllog/otool/internal/services"
@@ -87,6 +88,7 @@ type App struct {
 
 	// --- Image Page State ---
 	imgTab          int // 0: 精细处理与裁剪, 1: 文件夹全量批处理
+	imgListGen      atomic.Uint64
 	imgFiles        []string
 	imgInfos        []*services.ImageInfo
 	imgThumbs       []*ui.Bitmap
@@ -209,56 +211,162 @@ func defaultUserPath() string {
 }
 
 func NewApp() *App {
-	defPath := defaultUserPath()
-
-	return &App{
-		currentPage: PageText,
-		themeMode:   parseThemeMode(storage.LoadThemeMode()),
-		cryptoSrv:   services.NewCryptoService(),
-
-		// Text defaults
-		textOpt: "opensslAesEnc",
-
-		// File defaults
-		fileOpt: "encrypt",
-
-		// Conversion defaults
-		convInText:       "255",
-		convInBase:       10,
-		convOutBase:      16,
-		convInSelectStr:  "10 进制",
-		convOutSelectStr: "16 进制",
-
-		// QR defaults
-		qrStyle:    0, // 标准方块
-		qrRecover:  1, // M
-		qrFormat:   "png",
-		qrFgColor:  "#000000",
-		qrSize:     256,
-		qrSavePath: defPath,
-
-		// Image defaults
-		imgOpts:    services.DefaultImageOptions(),
-		imgOutPath: defPath,
-
-		// Folder batch defaults
-		folderOutPath:   "",
-		folderRecursive: true,
-		folderSkipSame:  true,
-		folderKeepTree:  true,
-
-		// Dedup defaults
-		dedupEngine:              dedup.NewEngine(),
-		dedupScanOpts:            dedup.DefaultScanOptions(),
-		dedupThumbs:              make(map[string]*ui.Bitmap),
-		dedupThumbPending:        make(map[string]bool),
-		dedupThumbMissing:        make(map[string]bool),
-		dedupThumbCancel:         make(chan struct{}),
-		dedupVisibleGroupLimit:   dedupGroupPageSize,
-		dedupEditingIdx:          -1,
-		dedupConfirmTrashOnly:    true,
-		dedupSelectedDistanceIdx: 1, // 标准 8
+	app := &App{
+		currentPage:     PageText,
+		themeMode:       parseThemeMode(storage.LoadThemeMode()),
+		cryptoSrv:       services.NewCryptoService(),
+		dedupEngine:     dedup.NewEngine(),
+		dedupEditingIdx: -1,
 	}
+
+	app.resetTextState()
+	app.resetFileState()
+	app.resetConversionState()
+	app.resetQRDecodeState()
+	app.resetQREncodeState()
+	app.resetImageFineState()
+	app.resetImageFolderState()
+	app.resetDedupSession()
+
+	return app
+}
+
+func (a *App) resetTextState() {
+	a.textIn = ""
+	a.textOut = ""
+	a.textOpt = "opensslAesEnc"
+	a.textSecretKey = ""
+	a.textSecretVisible = false
+	a.textCheckHmac = false
+}
+
+func (a *App) resetFileState() {
+	if a.fileIsProcessing {
+		return
+	}
+	a.filePath = ""
+	a.fileOpt = "encrypt"
+	a.fileSecretKey = ""
+	a.fileSecretVisible = false
+	a.fileOutText = ""
+	a.fileProgress = 0
+	a.fileShowProgress = false
+	a.fileConfirmModal = false
+}
+
+func (a *App) resetConversionState() {
+	a.convInText = "255"
+	a.convInBase = 10
+	a.convOutBase = 16
+	a.convInSelectStr = "10 进制"
+	a.convOutSelectStr = "16 进制"
+	a.convOutText = "FF"
+	a.convHasError = false
+}
+
+func (a *App) resetQRDecodeState() {
+	if a.qrIsDecoding {
+		return
+	}
+	a.qrDecodeFile = ""
+	a.qrDecodeText = ""
+	a.qrDecodeThumb = nil
+}
+
+func (a *App) resetQREncodeState() {
+	a.qrEncodeText = ""
+	a.qrStyle = 0
+	a.qrRecover = 1
+	a.qrFormat = "png"
+	a.qrFgColor = "#000000"
+	a.qrSize = 256
+	a.qrLogoPath = ""
+	a.qrLogoThumb = nil
+	a.qrSavePath = defaultUserPath()
+	a.qrPreviewBitmap = nil
+	a.qrLastSavedName = ""
+}
+
+func (a *App) resetImageEncoderOpts() {
+	def := services.DefaultImageOptions()
+	def.Op = a.imgOpts.Op
+	def.Width = a.imgOpts.Width
+	def.Height = a.imgOpts.Height
+	def.Percent = a.imgOpts.Percent
+	def.CropX = a.imgOpts.CropX
+	def.CropY = a.imgOpts.CropY
+	def.CropWidth = a.imgOpts.CropWidth
+	def.CropHeight = a.imgOpts.CropHeight
+	def.OutPath = a.imgOpts.OutPath
+	a.imgOpts = def
+}
+
+func (a *App) resetImageFineState() {
+	if a.imgIsProcessing {
+		return
+	}
+	a.imgListGen.Add(1)
+	a.imgFiles = nil
+	a.imgInfos = nil
+	a.imgThumbs = nil
+	a.imgOpts = services.DefaultImageOptions()
+	a.imgOutPath = defaultUserPath()
+	a.imgProgress = 0
+	a.imgDoneCount = 0
+	a.imgShowProgress = false
+	a.imgCurFile = ""
+	a.resetCropSelection()
+}
+
+func (a *App) resetImageFolderState() {
+	if a.folderIsProcessing {
+		return
+	}
+	a.folderSrcPath = ""
+	a.folderOutPath = ""
+	a.folderOutCustom = false
+	a.folderReplaceOrig = false
+	a.folderRecursive = true
+	a.folderSkipSame = true
+	a.folderKeepTree = true
+	a.folderShowProgress = false
+	a.folderProgress = 0
+	a.folderDoneCount = 0
+	a.folderTotalCount = 0
+	a.folderCurFile = ""
+	a.folderSuccessCount = 0
+	a.folderCopiedCount = 0
+	a.folderFailCount = 0
+	a.folderSkippedCount = 0
+	a.folderConfirmModal = false
+	a.resetImageEncoderOpts()
+}
+
+// resetDedupSession clears transient scan results and restores default scan
+// parameters while keeping saved storage profiles, active target directory,
+// and the local disk cache intact.
+func (a *App) resetDedupSession() {
+	if a.dedupIsScanning || a.dedupIsDeleting {
+		return
+	}
+	targetDir := a.dedupScanOpts.TargetDir
+	a.dedupScanOpts = dedup.DefaultScanOptions()
+	a.dedupScanOpts.TargetDir = targetDir
+	a.dedupScanCancel = nil
+	a.dedupSelectedModeIdx = 0
+	a.dedupSelectedDistanceIdx = 1 // 标准 8
+	a.dedupProgress = dedup.ScanProgress{}
+	a.dedupGroups = nil
+	a.dedupVisibleGroupLimit = dedupGroupPageSize
+	a.dedupScanStore = nil
+	a.dedupScanProfileID = ""
+	a.dedupScanReadOnly = false
+	a.dedupSelectedDeleteBytes = 0
+	a.dedupSelectedDeleteCount = 0
+	a.dedupStatusMsg = ""
+	a.dedupShowConfirmModal = false
+	a.dedupConfirmTrashOnly = true
+	a.resetDedupThumbCache()
 }
 
 // setFolderSrc sets source directory and defaults output to [src]_converted unless user customized it
