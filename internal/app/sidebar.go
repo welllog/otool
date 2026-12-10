@@ -4,6 +4,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const appVersion = "v0.3.1"
+
 type NavItem struct {
 	ID    int
 	Title string
@@ -57,7 +59,7 @@ func (a *App) sidebar(c *ui.Context) {
 					ui.Column(c).Gap(1).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, "OTOOL").FontSize(14).Bold().Font("monospace").TextColor(p.Text)
-							ui.Text(c, "v0.3.0").FontSize(10).Font("monospace").TextColor(p.TextMuted)
+							ui.Text(c, appVersion).FontSize(10).Font("monospace").TextColor(p.TextMuted)
 						})
 						ui.Text(c, "工程工具箱").FontSize(10).TextColor(p.TextMuted)
 					})
@@ -177,7 +179,7 @@ func (a *App) sidebar(c *ui.Context) {
 					if a.isDark {
 						modeLabel = "DARK"
 					}
-					ui.Text(c, "v0.3.0 · "+modeLabel).FontSize(10).Font("monospace").TextColor(fp.TextMuted)
+					ui.Text(c, appVersion+" · "+modeLabel).FontSize(10).Font("monospace").TextColor(fp.TextMuted)
 					ui.Text(c, "Pure Go · Native GPU").FontSize(10).Font("monospace").TextColor(fp.TextMuted)
 				})
 			})

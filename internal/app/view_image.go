@@ -107,10 +107,7 @@ func (a *App) viewImageFine(c *ui.Context) {
 						a.imgFiles = nil
 						a.imgInfos = nil
 						a.imgThumbs = nil
-						a.imgOpts.CropX = 0
-						a.imgOpts.CropY = 0
-						a.imgOpts.CropWidth = 0
-						a.imgOpts.CropHeight = 0
+						a.resetCropSelection()
 						c.Toast("已清空图片列表")
 					}
 				})
@@ -201,13 +198,16 @@ func (a *App) viewImageFine(c *ui.Context) {
 		// 2. Options Grid: Resize & Parameters
 		ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 			// Resize Card
-			ui.Column(c).Grow(1).Basis(0).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 				Card(c, "尺寸调整", nil, func() {
 					if len(a.imgInfos) > 0 {
 						if ui.Button(c, "重置原图尺寸").Clicked() {
 							a.imgOpts.Width = a.imgInfos[0].Width
 							a.imgOpts.Height = a.imgInfos[0].Height
 							a.imgOpts.Percent = 100
+							a.resetCropSelection()
+							a.imgOpts.CropWidth = a.imgInfos[0].Width
+							a.imgOpts.CropHeight = a.imgInfos[0].Height
 							c.Toast("已重置尺寸参数")
 						}
 					}
@@ -259,6 +259,7 @@ func (a *App) viewImageFine(c *ui.Context) {
 
 						if a.imgOpts.Op == services.OpCustomCrop {
 							ui.Column(c).Gap(10).Children(func() {
+								cropCleared := false
 								// Visual Crop Selection Trigger
 								ui.Row(c).
 									Padding(10, 12).
@@ -267,8 +268,10 @@ func (a *App) viewImageFine(c *ui.Context) {
 									Border(1, p.Border).
 									AlignItems(ui.Center).
 									Justify(ui.SpaceBetween).
+									Gap(8).
+									Wrap().
 									Children(func() {
-										ui.Column(c).Gap(3).Children(func() {
+										ui.Column(c).Gap(3).Grow(1).MinWidth(160).Children(func() {
 											ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 												ui.Icon(c, IconImage).Size(13, 13).TextColor(p.AccentText)
 												ui.Text(c, "自由选区状态").FontSize(11).Bold().TextColor(p.Text)
@@ -278,21 +281,21 @@ func (a *App) viewImageFine(c *ui.Context) {
 													FontSize(11).
 													Bold().
 													Font("monospace").
-													TextColor(p.Success)
+													TextColor(p.Success).
+													Wrap()
 											} else {
-												ui.Text(c, "尚未设定裁剪选区，点击右侧按钮框选").
+												ui.Text(c, "尚未设定裁剪选区，点击按钮框选").
 													FontSize(11).
-													TextColor(p.TextMuted)
+													TextColor(p.TextMuted).
+													Wrap()
 											}
 										})
 
-										ui.Row(c).Gap(6).Children(func() {
+										ui.Row(c).Gap(6).Wrap().Children(func() {
 											if a.imgOpts.CropWidth > 0 && a.imgOpts.CropHeight > 0 {
 												if ui.Button(c, "清除选区").Clicked() {
-													a.imgOpts.CropX = 0
-													a.imgOpts.CropY = 0
-													a.imgOpts.CropWidth = 0
-													a.imgOpts.CropHeight = 0
+													a.resetCropSelection()
+													cropCleared = true
 													c.Toast("已清除选区")
 												}
 											}
@@ -302,29 +305,41 @@ func (a *App) viewImageFine(c *ui.Context) {
 										})
 									})
 
-								// Coordinate fine-tuning inputs
+								// Coordinate fine-tuning inputs (2x2 wrapping grid to prevent overflow)
 								ui.Text(c, "像素坐标微调").FontSize(11).TextColor(p.TextMuted)
-								ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, "X").FontSize(11).Font("monospace").TextColor(p.TextMuted)
-									xVal := float64(a.imgOpts.CropX)
-									if ui.NumberInput(c, &xVal, 0, 10000, 1).Changed() {
-										a.imgOpts.CropX = int(xVal)
-									}
-									ui.Text(c, "Y").FontSize(11).Font("monospace").TextColor(p.TextMuted)
-									yVal := float64(a.imgOpts.CropY)
-									if ui.NumberInput(c, &yVal, 0, 10000, 1).Changed() {
-										a.imgOpts.CropY = int(yVal)
-									}
-									ui.Text(c, "W").FontSize(11).Font("monospace").TextColor(p.TextMuted)
-									cwVal := float64(a.imgOpts.CropWidth)
-									if ui.NumberInput(c, &cwVal, 0, 10000, 10).Changed() {
-										a.imgOpts.CropWidth = int(cwVal)
-									}
-									ui.Text(c, "H").FontSize(11).Font("monospace").TextColor(p.TextMuted)
-									chVal := float64(a.imgOpts.CropHeight)
-									if ui.NumberInput(c, &chVal, 0, 10000, 10).Changed() {
-										a.imgOpts.CropHeight = int(chVal)
-									}
+								ui.Column(c).Gap(8).Children(func() {
+									ui.Row(c).Gap(10).Wrap().Children(func() {
+										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
+											ui.Text(c, "X").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
+											xVal := float64(a.imgOpts.CropX)
+											if ui.NumberInput(c, &xVal, 0, 10000, 1).Changed() && !cropCleared {
+												a.imgOpts.CropX = int(xVal)
+											}
+										})
+										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
+											ui.Text(c, "Y").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
+											yVal := float64(a.imgOpts.CropY)
+											if ui.NumberInput(c, &yVal, 0, 10000, 1).Changed() && !cropCleared {
+												a.imgOpts.CropY = int(yVal)
+											}
+										})
+									})
+									ui.Row(c).Gap(10).Wrap().Children(func() {
+										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
+											ui.Text(c, "W").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
+											cwVal := float64(a.imgOpts.CropWidth)
+											if ui.NumberInput(c, &cwVal, 0, 10000, 10).Changed() && !cropCleared {
+												a.imgOpts.CropWidth = int(cwVal)
+											}
+										})
+										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
+											ui.Text(c, "H").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
+											chVal := float64(a.imgOpts.CropHeight)
+											if ui.NumberInput(c, &chVal, 0, 10000, 10).Changed() && !cropCleared {
+												a.imgOpts.CropHeight = int(chVal)
+											}
+										})
+									})
 								})
 							})
 						}
@@ -333,7 +348,7 @@ func (a *App) viewImageFine(c *ui.Context) {
 			})
 
 			// Encoder Configuration Card
-			ui.Column(c).Grow(1).Basis(0).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 				a.renderEncoderSettingsCard(c)
 			})
 		})
@@ -457,10 +472,7 @@ func (a *App) removeImage(index int) {
 		a.imgInfos = append(a.imgInfos[:index], a.imgInfos[index+1:]...)
 		a.imgThumbs = append(a.imgThumbs[:index], a.imgThumbs[index+1:]...)
 		if len(a.imgFiles) == 0 {
-			a.imgOpts.CropX = 0
-			a.imgOpts.CropY = 0
-			a.imgOpts.CropWidth = 0
-			a.imgOpts.CropHeight = 0
+			a.resetCropSelection()
 		}
 	}
 }
@@ -1020,6 +1032,23 @@ func (a *App) startFolderBatchTransform(c *ui.Context) {
 	}()
 }
 
+func (a *App) resetCropSelection() {
+	a.imgOpts.CropX = 0
+	a.imgOpts.CropY = 0
+	a.imgOpts.CropWidth = 0
+	a.imgOpts.CropHeight = 0
+	a.imgCropTempX = 0
+	a.imgCropTempY = 0
+	a.imgCropTempW = 0
+	a.imgCropTempH = 0
+	a.imgCropDragMode = 0
+	a.imgCropInitX = 0
+	a.imgCropInitY = 0
+	a.imgCropInitW = 0
+	a.imgCropInitH = 0
+	a.imgCropModalOpen = false
+}
+
 func (a *App) openCropModal(c *ui.Context) {
 	if len(a.imgFiles) == 0 {
 		c.Toast("请先添加一张图片文件")
@@ -1034,21 +1063,18 @@ func (a *App) openCropModal(c *ui.Context) {
 	a.imgCropOrigW = info.Width
 	a.imgCropOrigH = info.Height
 	a.imgCropTarget = info.Path
+	a.imgCropDragMode = 0
+	a.imgCropInitX = 0
+	a.imgCropInitY = 0
+	a.imgCropInitW = 0
+	a.imgCropInitH = 0
 
-	// 如果未设定过选区，默认取 80% 居中选区
+	// 未设定或已清除选区时，恢复为全图初始状态
 	if a.imgOpts.CropWidth <= 0 || a.imgOpts.CropHeight <= 0 {
-		w := int(float64(info.Width) * 0.8)
-		h := int(float64(info.Height) * 0.8)
-		if w <= 0 {
-			w = info.Width
-		}
-		if h <= 0 {
-			h = info.Height
-		}
-		a.imgCropTempW = w
-		a.imgCropTempH = h
-		a.imgCropTempX = (info.Width - w) / 2
-		a.imgCropTempY = (info.Height - h) / 2
+		a.imgCropTempX = 0
+		a.imgCropTempY = 0
+		a.imgCropTempW = info.Width
+		a.imgCropTempH = info.Height
 	} else {
 		a.imgCropTempW = a.imgOpts.CropWidth
 		a.imgCropTempH = a.imgOpts.CropHeight

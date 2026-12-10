@@ -432,12 +432,32 @@ func TestAppImageCropModal(t *testing.T) {
 		t.Fatal("Crop modal should be open")
 	}
 
-	// 80% default verification
-	if app.imgCropTempW != 800 || app.imgCropTempH != 640 {
-		t.Fatalf("Expected 80%% default crop 800x640, got %dx%d", app.imgCropTempW, app.imgCropTempH)
+	// Full-image default verification when no crop selection is active
+	if app.imgCropTempW != 1000 || app.imgCropTempH != 800 {
+		t.Fatalf("Expected full-image default crop 1000x800, got %dx%d", app.imgCropTempW, app.imgCropTempH)
 	}
-	if app.imgCropTempX != 100 || app.imgCropTempY != 80 {
-		t.Fatalf("Expected centered offset 100,80, got %d,%d", app.imgCropTempX, app.imgCropTempY)
+	if app.imgCropTempX != 0 || app.imgCropTempY != 0 {
+		t.Fatalf("Expected origin offset 0,0, got %d,%d", app.imgCropTempX, app.imgCropTempY)
+	}
+
+	// Verify clearing a custom selection resets modal state back to full image on reopen
+	app.imgOpts.CropX = 120
+	app.imgOpts.CropY = 90
+	app.imgOpts.CropWidth = 400
+	app.imgOpts.CropHeight = 300
+	app.imgCropTempX = 120
+	app.imgCropTempY = 90
+	app.imgCropTempW = 400
+	app.imgCropTempH = 300
+	app.resetCropSelection()
+
+	tt = ui.NewTester(func(c *ui.Context) {
+		app.openCropModal(c)
+	}, 600, 400)
+	_ = tt
+	if app.imgCropTempX != 0 || app.imgCropTempY != 0 || app.imgCropTempW != 1000 || app.imgCropTempH != 800 {
+		t.Fatalf("Expected reset crop modal to restore full image 1000x800 at 0,0, got %dx%d at %d,%d",
+			app.imgCropTempW, app.imgCropTempH, app.imgCropTempX, app.imgCropTempY)
 	}
 
 	// Render the whole app view with modal open to verify GPU rendering without crash
