@@ -17,6 +17,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// AppVersion is the single source of truth for the application version.
+var AppVersion = "v0.3.1"
+
 const (
 	PageText = iota
 	PageFile

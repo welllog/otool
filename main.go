@@ -9,17 +9,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const (
-	AppName    = "otool"
-	AppVersion = "v0.3.0"
-)
+const AppName = "otool"
 
 func main() {
 	application := app.NewApp()
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:     AppName + " " + AppVersion,
+			Title:     AppName + " " + app.AppVersion,
 			Width:     1080,
 			Height:    760,
 			MinWidth:  840,

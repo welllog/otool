@@ -1,9 +1,9 @@
-# otool (v0.3.0)
+# otool (v0.3.1)
 
 > 🚀 极速、轻量级、功能全面的纯 Go 原生桌面开发与日常运维工具箱。
 > 基于现代原生 GPU 硬件加速渲染（Metal / Direct3D 11 / OpenGL），零 Cgo 依赖，跨平台秒级启动，资源占用轻量稳定。
 
-*(注：当前发布版本为 **v0.3.0**，属 v2 纯 Go 原生架构系列；v1（Wails 架构）的历史代码已归档至 [v1-legacy 分支](../../tree/v1-legacy) 与 [v0.1.4-legacy 标签](../../releases/tag/v0.1.4-legacy))*
+*(注：当前发布版本为 **v0.3.1**，属 v2 纯 Go 原生架构系列；v1（Wails 架构）的历史代码已归档至 [v1-legacy 分支](../../tree/v1-legacy) 与 [v0.1.4-legacy 标签](../../releases/tag/v0.1.4-legacy))*
 
 ---
 

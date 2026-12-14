@@ -10,8 +10,21 @@ mkdir -p "$BIN_DIR"
 
 COMMAND="${1:-app}"
 
+resolve_version() {
+    local raw
+    raw="$(sed -nE 's/^[[:space:]]*var[[:space:]]+AppVersion[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' internal/app/app.go | head -n 1)"
+    if [ -z "$raw" ]; then
+        echo "Error: failed to resolve AppVersion from internal/app/app.go" >&2
+        exit 1
+    fi
+    PLIST_VERSION="${raw#v}"
+    APP_VERSION="v${PLIST_VERSION}"
+}
+
+resolve_version
+
 build_macos_app() {
-    echo "==> Building macOS Application Bundle (otool.app)..."
+    echo "==> Building macOS Application Bundle (otool.app ${APP_VERSION})..."
     APP_NAME="otool.app"
     APP_PATH="$BIN_DIR/$APP_NAME"
     rm -rf "$APP_PATH"
@@ -29,10 +42,14 @@ build_macos_app() {
         cp "build/icon.icns" "$APP_PATH/Contents/Resources/icon.icns"
     fi
 
-    # 3. Copy Info.plist
+    # 3. Copy Info.plist and sync version from AppVersion
     if [ -f "build/darwin/Info.plist" ]; then
-        echo "  -> Injecting metadata (build/darwin/Info.plist)..."
+        echo "  -> Injecting metadata (build/darwin/Info.plist, version ${PLIST_VERSION})..."
         cp "build/darwin/Info.plist" "$APP_PATH/Contents/Info.plist"
+        if [ -x "/usr/libexec/PlistBuddy" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${PLIST_VERSION}" "$APP_PATH/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${PLIST_VERSION}" "$APP_PATH/Contents/Info.plist"
+        fi
     fi
 
     # 4. Ad-hoc code signing to avoid Gatekeeper warning
