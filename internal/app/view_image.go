@@ -10,6 +10,7 @@ import (
 	"github.com/welllog/otool/internal/services"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -81,364 +82,440 @@ var avifEncoderOptions = []struct {
 	{Name: "高质量 (libavif)", Value: "libavif"},
 }
 
-func (a *App) viewImage(c *ui.Context) {
-	ui.Column(c).Gap(14).Children(func() {
-		PageHeader(c, "图片处理", "缩放、可视化裁剪、现代格式转换与文件夹全量批处理", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Segmented(c, &a.imgTab, "精细处理与裁剪", "文件夹批处理")
-				busy := (a.imgTab == 0 && a.imgIsProcessing) || (a.imgTab == 1 && a.folderIsProcessing)
-				if ui.Button(c, "重置本页").Disabled(busy).Clicked() {
-					if a.imgTab == 0 {
-						a.resetImageFineState()
-						c.Toast("已重置精细处理状态与参数")
-					} else {
-						a.resetImageFolderState()
-						c.Toast("已重置文件夹批处理状态与参数")
-					}
-				}
+func (a *App) viewImage() {
+	ui.Column().Style(s.Gap(14)).Children(func() {
+		PageHeader("图片处理", "缩放、可视化裁剪、现代格式转换与文件夹全量批处理", func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Segmented(a.imgTabSig, "精细处理与裁剪", "文件夹批处理").
+					OnChange(func() {
+						a.imgTab = a.imgTabSig.Peek()
+						bumpSig(a.imgStateSig)
+					})
+				ui.Button("重置本页").
+					Disabled(func() bool {
+						_ = a.imgStateSig.Get()
+						tab := a.imgTabSig.Get()
+						return (tab == 0 && a.imgIsProcessing) || (tab == 1 && a.folderIsProcessing)
+					}).
+					OnClick(func() {
+						if a.imgTabSig.Peek() == 0 {
+							a.resetImageFineState()
+							ui.Current().Toast("已重置精细处理状态与参数")
+						} else {
+							a.resetImageFolderState()
+							ui.Current().Toast("已重置文件夹批处理状态与参数")
+						}
+					})
 			})
 		})
 
-		if a.imgTab == 0 {
-			a.viewImageFine(c)
-		} else {
-			a.viewImageFolder(c)
-		}
+		ui.DynamicOn(a.imgTabSig.Get, func(tab int) {
+			if tab == 0 {
+				a.viewImageFine()
+			} else {
+				a.viewImageFolder()
+			}
+		})
 	})
 }
 
-func (a *App) viewImageFine(c *ui.Context) {
-	p := a.palette(c)
+func (a *App) viewImageFine() {
+	dragOverSig := ui.NewSignal(false)
 
-	ui.Column(c).Gap(14).Children(func() {
+	ui.Column().Style(s.Gap(14)).Children(func() {
 		// 1. Image Files Section
-		Card(c, fmt.Sprintf("待处理图片列表 (%d 张)", len(a.imgFiles)), IconImage, func() {
-			if len(a.imgFiles) > 0 {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if ui.Button(c, "清空列表").Disabled(a.imgIsProcessing).Clicked() {
-						a.imgListGen.Add(1)
-						a.imgFiles = nil
-						a.imgInfos = nil
-						a.imgThumbs = nil
-						a.resetCropSelection()
-						c.Toast("已清空图片列表")
-					}
+		Card(
+			func() string {
+				_ = a.imgStateSig.Get()
+				return fmt.Sprintf("待处理图片列表 (%d 张)", len(a.imgFiles))
+			},
+			IconImage,
+			func() {
+				ui.Show(func() bool {
+					_ = a.imgStateSig.Get()
+					return len(a.imgFiles) > 0
+				}, func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Button("清空列表").
+							Disabled(func() bool {
+								_ = a.imgStateSig.Get()
+								return a.imgIsProcessing
+							}).
+							OnClick(func() {
+								a.imgListGen.Add(1)
+								a.imgFiles = nil
+								a.imgInfos = nil
+								a.imgThumbs = nil
+								a.resetCropSelection()
+								bumpSig(a.imgStateSig)
+								ui.Current().Toast("已清空图片列表")
+							})
+					})
 				})
-			}
-		}, func() {
-			// Drop zone & file selector
-			dropZone := ui.Row(c).
-				Padding(12, 14).
-				Radius(6).
-				Background(p.SubPanel).
-				Border(1, p.Border).
-				AlignItems(ui.Center).
-				Justify(ui.SpaceBetween)
-
-			if !a.imgIsProcessing {
-				if dropped := dropZone.DroppedFiles(); len(dropped) > 0 {
-					a.addImages(dropped)
-				}
-				if dropZone.FileDragOver() {
-					dropZone.Border(2, p.Accent).Background(p.AccentSoft)
-				}
-			}
-
-			dropZone.Children(func() {
-				ui.Column(c).Gap(3).Children(func() {
-					ui.Text(c, "支持拖拽单张或多张图片至此处添加").FontSize(12).Bold().TextColor(p.Text)
-					ui.Text(c, "JPG · PNG · GIF · BMP · TIFF · WEBP · AVIF · HEIC · JXL · ICO · ICNS").FontSize(10).Font("monospace").TextColor(p.TextMuted)
-				})
-
-				if ui.Button(c, "添加图片文件").Disabled(a.imgIsProcessing).Clicked() {
-					go func() {
-						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-							Title:    "选择图片文件",
-							Multiple: true,
-							Filters: []mygo.FileFilter{
-								{Name: "图片文件", Extensions: []string{"jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "webp", "avif", "heic", "heif", "jxl", "ico", "icns"}},
-							},
-						})
-						if err == nil && len(paths) > 0 {
-							a.addImages(paths)
+			},
+			func() {
+				// Drop zone & file selector
+				dropZone := ui.Row().
+					Style(
+						s.Padding(12, 14), s.Radius(6),
+						s.Align(s.Center), s.Justify(s.SpaceBetween),
+						s.Dynamic(func() s.Attr {
+							if dragOverSig.Get() {
+								return s.Of(s.Background(colAccentSoft), s.BorderWidth(2), s.BorderColor(colAccent))
+							}
+							return s.Of(s.Background(colSubPanel), s.BorderWidth(1), s.BorderColor(colBorder))
+						}),
+					).
+					OnFileDrop(func(dropped []string) {
+						dragOverSig.Set(false)
+						if !a.imgIsProcessing && len(dropped) > 0 {
+							a.addImages(dropped)
 						}
-					}()
-				}
-			})
+					}).
+					OnFileDragOver(func(over bool) {
+						dragOverSig.Set(over && !a.imgIsProcessing)
+					})
 
-			// Render thumbnail list
-			if len(a.imgInfos) > 0 {
-				ui.Column(c).Padding(4, 0, 0).Gap(6).Children(func() {
-					for idx, info := range a.imgInfos {
-						i := idx
-						item := info
-						ui.Row(c).
-							Padding(8, 12).
-							Radius(6).
-							Background(p.SubPanel).
-							Border(1, p.Border).
-							AlignItems(ui.Center).
-							Justify(ui.SpaceBetween).
-							Children(func() {
-								// Left: Thumbnail + info
-								ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-									if i < len(a.imgThumbs) && a.imgThumbs[i] != nil {
-										ui.Image(c, a.imgThumbs[i]).Size(40, 40).Radius(4)
-									}
-									ui.Column(c).Gap(3).Children(func() {
-										ui.Text(c, item.Name).FontSize(12).Bold().TextColor(p.Text).MaxLines(1)
-										ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-											PillBadge(c, item.Format)
-											ui.Textf(c, "%d × %d", item.Width, item.Height).FontSize(11).Font("monospace").TextColor(p.TextMuted)
-											ui.Text(c, item.Size).FontSize(11).Font("monospace").TextColor(p.TextMuted)
-											if item.Frames > 1 {
-												StatusBadge(c, fmt.Sprintf("%d 帧动图", item.Frames), BadgeAccent)
-											}
+				dropZone.Children(func() {
+					ui.Column().Style(s.Gap(3)).Children(func() {
+						ui.Text("支持拖拽单张或多张图片至此处添加").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(colText))
+						ui.Text("JPG · PNG · GIF · BMP · TIFF · WEBP · AVIF · HEIC · JXL · ICO · ICNS").Style(s.FontSize(10), s.Font("monospace"), s.TextColor(colTextMuted))
+					})
+
+					ui.Button("添加图片文件").
+						Disabled(func() bool {
+							_ = a.imgStateSig.Get()
+							return a.imgIsProcessing
+						}).
+						OnClick(func() {
+							go func() {
+								paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+									Title:    "选择图片文件",
+									Multiple: true,
+									Filters: []mygo.FileFilter{
+										{Name: "图片文件", Extensions: []string{"jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "webp", "avif", "heic", "heif", "jxl", "ico", "icns"}},
+									},
+								})
+								if err == nil && len(paths) > 0 {
+									a.addImages(paths)
+								}
+							}()
+						})
+				})
+
+				// Render thumbnail list
+				ui.Dynamic(func() {
+					_ = a.imgStateSig.Get()
+					if len(a.imgInfos) == 0 {
+						return
+					}
+					ui.Column().Style(s.Padding(4, 0, 0, 0), s.Gap(6)).Children(func() {
+						for idx, info := range a.imgInfos {
+							i := idx
+							item := info
+							ui.Row().
+								Style(s.Padding(8, 12), s.Radius(6), s.Background(colSubPanel), s.BorderWidth(1), s.BorderColor(colBorder), s.Align(s.Center), s.Justify(s.SpaceBetween)).
+								Children(func() {
+									// Left: Thumbnail + info
+									ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+										if i < len(a.imgThumbs) && a.imgThumbs[i] != nil {
+											ui.Image(a.imgThumbs[i]).Style(s.Width(40), s.Height(40), s.Radius(4))
+										}
+										ui.Column().Style(s.Gap(3)).Children(func() {
+											ui.Text(item.Name).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(colText), s.MaxLines(1))
+											ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+												PillBadge(item.Format)
+												ui.Textf("%d × %d", item.Width, item.Height).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(colTextMuted))
+												ui.Text(item.Size).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(colTextMuted))
+												if item.Frames > 1 {
+													StatusBadge(fmt.Sprintf("%d 帧动图", item.Frames), BadgeAccent)
+												}
+											})
 										})
 									})
-								})
 
-								// Right: Delete button
-								if ui.Button(c, "移除").Disabled(a.imgIsProcessing).Clicked() {
-									a.removeImage(i)
-								}
-							})
-					}
+									// Right: Delete button
+									ui.Button("移除").
+										Disabled(func() bool {
+											_ = a.imgStateSig.Get()
+											return a.imgIsProcessing
+										}).
+										OnClick(func() {
+											a.removeImage(i)
+										})
+								})
+						}
+					})
 				})
-			}
-		})
+			},
+		)
 
 		// 2. Options Grid: Resize & Parameters
-		ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
+		ui.Row().Style(s.Gap(14), s.Align(s.Start)).Children(func() {
 			// Resize Card
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				sizeReset := false
-				Card(c, "尺寸调整", nil, func() {
-					if len(a.imgInfos) > 0 {
-						if ui.Button(c, "重置原图尺寸").Disabled(a.imgIsProcessing).Clicked() {
-							a.imgOpts.Width = a.imgInfos[0].Width
-							a.imgOpts.Height = a.imgInfos[0].Height
-							a.imgOpts.Percent = 100
-							a.resetCropSelection()
-							a.imgOpts.CropWidth = a.imgInfos[0].Width
-							a.imgOpts.CropHeight = a.imgInfos[0].Height
-							sizeReset = true
-							c.Toast("已重置尺寸参数")
-						}
-					}
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+				Card("尺寸调整", nil, func() {
+					ui.Show(func() bool {
+						_ = a.imgStateSig.Get()
+						return len(a.imgInfos) > 0
+					}, func() {
+						ui.Button("重置原图尺寸").
+							Disabled(func() bool {
+								_ = a.imgStateSig.Get()
+								return a.imgIsProcessing
+							}).
+							OnClick(func() {
+								if len(a.imgInfos) == 0 {
+									return
+								}
+								a.imgOpts.Width = a.imgInfos[0].Width
+								a.imgOpts.Height = a.imgInfos[0].Height
+								a.imgOpts.Percent = 100
+								a.resetCropSelection()
+								a.imgOpts.CropWidth = a.imgInfos[0].Width
+								a.imgOpts.CropHeight = a.imgInfos[0].Height
+								a.syncSignals()
+								bumpSig(a.imgStateSig)
+								ui.Current().Toast("已重置尺寸参数")
+							})
+					})
 				}, func() {
-					ui.Column(c).Gap(12).Children(func() {
-						SectionLabel(c, "缩放与裁剪模式")
-						ui.Row(c).Gap(6).Wrap().Children(func() {
+					ui.Column().Style(s.Gap(12)).Children(func() {
+						SectionLabel("缩放与裁剪模式")
+						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 							for _, m := range resizeModes {
 								mode := m
-								if OptionChip(c, mode.Name, a.imgOpts.Op == mode.Value, false) {
-									a.imgOpts.Op = mode.Value
-								}
+								OptionChip(
+									mode.Name,
+									func() bool {
+										_ = a.imgStateSig.Get()
+										return a.imgOpts.Op == mode.Value
+									},
+									nil,
+									func() {
+										a.imgOpts.Op = mode.Value
+										bumpSig(a.imgStateSig)
+									},
+								)
 							}
 						})
 
-						// Conditional Inputs based on Op
-						if a.imgOpts.Op == services.OpFixedWidth || a.imgOpts.Op == services.OpMaxWidth ||
-							a.imgOpts.Op == services.OpFixedWH || a.imgOpts.Op == services.OpMaxWH {
-							ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "宽度 (PX)").FontSize(12).Bold().TextColor(p.TextSecondary)
-								wVal := float64(a.imgOpts.Width)
-								if ui.NumberInput(c, &wVal, 1, 10000, 10).Changed() && !sizeReset {
-									a.imgOpts.Width = int(wVal)
-								}
-							})
-						}
+						// Conditional Inputs based on Op (keyed only on Op so typing doesn't rebuild inputs)
+						ui.DynamicOn(func() int {
+							_ = a.imgStateSig.Get()
+							return a.imgOpts.Op
+						}, func(op int) {
+							if op == services.OpFixedWidth || op == services.OpMaxWidth ||
+								op == services.OpFixedWH || op == services.OpMaxWH {
+								ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+									ui.Text("宽度 (PX)").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(colTextSecondary))
+									ui.NumberInput(a.imgWidthSig, 1, 10000, 10).OnChange(func() {
+										a.imgOpts.Width = int(a.imgWidthSig.Peek())
+									})
+								})
+							}
 
-						if a.imgOpts.Op == services.OpFixedHeight || a.imgOpts.Op == services.OpMaxHeight ||
-							a.imgOpts.Op == services.OpFixedWH || a.imgOpts.Op == services.OpMaxWH {
-							ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "高度 (PX)").FontSize(12).Bold().TextColor(p.TextSecondary)
-								hVal := float64(a.imgOpts.Height)
-								if ui.NumberInput(c, &hVal, 1, 10000, 10).Changed() && !sizeReset {
-									a.imgOpts.Height = int(hVal)
-								}
-							})
-						}
+							if op == services.OpFixedHeight || op == services.OpMaxHeight ||
+								op == services.OpFixedWH || op == services.OpMaxWH {
+								ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+									ui.Text("高度 (PX)").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(colTextSecondary))
+									ui.NumberInput(a.imgHeightSig, 1, 10000, 10).OnChange(func() {
+										a.imgOpts.Height = int(a.imgHeightSig.Peek())
+									})
+								})
+							}
 
-						if a.imgOpts.Op == services.OpPercentage {
-							ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "比例 (%)").FontSize(12).Bold().TextColor(p.TextSecondary)
-								pVal := float64(a.imgOpts.Percent)
-								if ui.NumberInput(c, &pVal, 1, 500, 5).Changed() && !sizeReset {
-									a.imgOpts.Percent = int(pVal)
-								}
-								ui.Textf(c, "%d%%", a.imgOpts.Percent).FontSize(12).Font("monospace").TextColor(p.AccentText)
-							})
-						}
+							if op == services.OpPercentage {
+								ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+									ui.Text("比例 (%)").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(colTextSecondary))
+									ui.NumberInput(a.imgPercentSig, 1, 500, 5).OnChange(func() {
+										a.imgOpts.Percent = int(a.imgPercentSig.Peek())
+									})
+									ui.Text(func() string {
+										return fmt.Sprintf("%d%%", int(a.imgPercentSig.Get()))
+									}).Style(s.FontSize(12), s.Font("monospace"), s.TextColor(colAccentText))
+								})
+							}
 
-						if a.imgOpts.Op == services.OpCustomCrop {
-							ui.Column(c).Gap(10).Children(func() {
-								cropCleared := false
-								// Visual Crop Selection Trigger
-								ui.Row(c).
-									Padding(10, 12).
-									Radius(6).
-									Background(p.SubPanel).
-									Border(1, p.Border).
-									AlignItems(ui.Center).
-									Justify(ui.SpaceBetween).
-									Gap(8).
-									Wrap().
-									Children(func() {
-										ui.Column(c).Gap(3).Grow(1).MinWidth(160).Children(func() {
-											ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-												ui.Icon(c, IconImage).Size(13, 13).TextColor(p.AccentText)
-												ui.Text(c, "自由选区状态").FontSize(11).Bold().TextColor(p.Text)
+							if op == services.OpCustomCrop {
+								ui.Column().Style(s.Gap(10)).Children(func() {
+									hasCrop := func() bool {
+										return int(a.imgCropWSig.Get()) > 0 && int(a.imgCropHSig.Get()) > 0
+									}
+
+									// Visual Crop Selection Trigger
+									ui.Row().
+										Style(s.Padding(10, 12), s.Radius(6), s.Background(colSubPanel), s.BorderWidth(1), s.BorderColor(colBorder), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Wrap(true)).
+										Children(func() {
+											ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(160)).Children(func() {
+												ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+													ui.Icon(IconImage).Style(s.Width(13), s.Height(13), s.TextColor(colAccentText))
+													ui.Text("自由选区状态").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(colText))
+												})
+												ui.Show(hasCrop, func() {
+													ui.Text(func() string {
+														return fmt.Sprintf("%d × %d px (起点 %d, %d)",
+															int(a.imgCropWSig.Get()), int(a.imgCropHSig.Get()),
+															int(a.imgCropXSig.Get()), int(a.imgCropYSig.Get()))
+													}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colSuccess))
+												}, func() {
+													ui.Text("尚未设定裁剪选区，点击按钮框选").
+														Style(s.FontSize(11), s.TextColor(colTextMuted))
+												})
 											})
-											if a.imgOpts.CropWidth > 0 && a.imgOpts.CropHeight > 0 {
-												ui.Textf(c, "%d × %d px (起点 %d, %d)", a.imgOpts.CropWidth, a.imgOpts.CropHeight, a.imgOpts.CropX, a.imgOpts.CropY).
-													FontSize(11).
-													Bold().
-													Font("monospace").
-													TextColor(p.Success).
-													Wrap()
-											} else {
-												ui.Text(c, "尚未设定裁剪选区，点击按钮框选").
-													FontSize(11).
-													TextColor(p.TextMuted).
-													Wrap()
-											}
+
+											ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+												ui.Show(hasCrop, func() {
+													ui.Button("清除选区").
+														Disabled(func() bool {
+															_ = a.imgStateSig.Get()
+															return a.imgIsProcessing
+														}).
+														OnClick(func() {
+															a.resetCropSelection()
+															ui.Current().Toast("已清除选区")
+														})
+												})
+												ui.PrimaryButton("可视化裁剪选区").
+													Disabled(func() bool {
+														_ = a.imgStateSig.Get()
+														return a.imgIsProcessing
+													}).
+													OnClick(func() {
+														a.openCropModal()
+													})
+											})
 										})
 
-										ui.Row(c).Gap(6).Wrap().Children(func() {
-											if a.imgOpts.CropWidth > 0 && a.imgOpts.CropHeight > 0 {
-												if ui.Button(c, "清除选区").Disabled(a.imgIsProcessing).Clicked() {
-													a.resetCropSelection()
-													cropCleared = true
-													c.Toast("已清除选区")
-												}
-											}
-											if ui.PrimaryButton(c, "可视化裁剪选区").Disabled(a.imgIsProcessing).Clicked() {
-												a.openCropModal(c)
-											}
+									// Coordinate fine-tuning inputs (2x2 wrapping grid to prevent overflow)
+									ui.Text("像素坐标微调").Style(s.FontSize(11), s.TextColor(colTextMuted))
+									ui.Column().Style(s.Gap(8)).Children(func() {
+										ui.Row().Style(s.Gap(10), s.Wrap(true)).Children(func() {
+											ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Basis(165)).Children(func() {
+												ui.Text("X").Style(s.Width(14), s.FontSize(11), s.Font("monospace"), s.TextColor(colTextMuted))
+												ui.NumberInput(a.imgCropXSig, 0, 10000, 1).OnChange(func() {
+													a.imgOpts.CropX = int(a.imgCropXSig.Peek())
+												})
+											})
+											ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Basis(165)).Children(func() {
+												ui.Text("Y").Style(s.Width(14), s.FontSize(11), s.Font("monospace"), s.TextColor(colTextMuted))
+												ui.NumberInput(a.imgCropYSig, 0, 10000, 1).OnChange(func() {
+													a.imgOpts.CropY = int(a.imgCropYSig.Peek())
+												})
+											})
 										})
-									})
-
-								// Coordinate fine-tuning inputs (2x2 wrapping grid to prevent overflow)
-								ui.Text(c, "像素坐标微调").FontSize(11).TextColor(p.TextMuted)
-								ui.Column(c).Gap(8).Children(func() {
-									ignoreCropEdit := cropCleared || sizeReset
-									ui.Row(c).Gap(10).Wrap().Children(func() {
-										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
-											ui.Text(c, "X").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
-											xVal := float64(a.imgOpts.CropX)
-											if ui.NumberInput(c, &xVal, 0, 10000, 1).Changed() && !ignoreCropEdit {
-												a.imgOpts.CropX = int(xVal)
-											}
-										})
-										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
-											ui.Text(c, "Y").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
-											yVal := float64(a.imgOpts.CropY)
-											if ui.NumberInput(c, &yVal, 0, 10000, 1).Changed() && !ignoreCropEdit {
-												a.imgOpts.CropY = int(yVal)
-											}
-										})
-									})
-									ui.Row(c).Gap(10).Wrap().Children(func() {
-										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
-											ui.Text(c, "W").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
-											cwVal := float64(a.imgOpts.CropWidth)
-											if ui.NumberInput(c, &cwVal, 0, 10000, 10).Changed() && !ignoreCropEdit {
-												a.imgOpts.CropWidth = int(cwVal)
-											}
-										})
-										ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(165).Children(func() {
-											ui.Text(c, "H").Width(14).FontSize(11).Font("monospace").TextColor(p.TextMuted)
-											chVal := float64(a.imgOpts.CropHeight)
-											if ui.NumberInput(c, &chVal, 0, 10000, 10).Changed() && !ignoreCropEdit {
-												a.imgOpts.CropHeight = int(chVal)
-											}
+										ui.Row().Style(s.Gap(10), s.Wrap(true)).Children(func() {
+											ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Basis(165)).Children(func() {
+												ui.Text("W").Style(s.Width(14), s.FontSize(11), s.Font("monospace"), s.TextColor(colTextMuted))
+												ui.NumberInput(a.imgCropWSig, 0, 10000, 10).OnChange(func() {
+													a.imgOpts.CropWidth = int(a.imgCropWSig.Peek())
+												})
+											})
+											ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Basis(165)).Children(func() {
+												ui.Text("H").Style(s.Width(14), s.FontSize(11), s.Font("monospace"), s.TextColor(colTextMuted))
+												ui.NumberInput(a.imgCropHSig, 0, 10000, 10).OnChange(func() {
+													a.imgOpts.CropHeight = int(a.imgCropHSig.Peek())
+												})
+											})
 										})
 									})
 								})
-							})
-						}
+							}
+						})
 					})
 				})
 			})
 
 			// Encoder Configuration Card
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				a.renderEncoderSettingsCard(c)
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+				a.renderEncoderSettingsCard()
 			})
 		})
 
 		// 3. Output Folder & Execution Card
-		Card(c, "保存与执行", nil, nil, func() {
-			ui.Column(c).Gap(12).Children(func() {
+		Card("保存与执行", nil, nil, func() {
+			ui.Column().Style(s.Gap(12)).Children(func() {
 				// Output Folder
-				ui.Row(c).
-					Padding(10, 12).
-					Radius(6).
-					Background(p.SubPanel).
-					Border(1, p.Border).
-					AlignItems(ui.Center).
-					Justify(ui.SpaceBetween).
+				ui.Row().
+					Style(s.Padding(10, 12), s.Radius(6), s.Background(colSubPanel), s.BorderWidth(1), s.BorderColor(colBorder), s.Align(s.Center), s.Justify(s.SpaceBetween)).
 					Children(func() {
-						displayPath := a.imgOutPath
-						if displayPath == "" {
-							displayPath = "未设置保存目录 (请选择)"
-						}
-						ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-							ui.Text(c, "转换后图片保存目录").FontSize(11).TextColor(p.TextMuted)
-							ui.Text(c, displayPath).FontSize(11).Bold().Font("monospace").TextColor(p.Text).MaxLines(1)
+						ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+							ui.Text("转换后图片保存目录").Style(s.FontSize(11), s.TextColor(colTextMuted))
+							ui.Text(func() string {
+								_ = a.imgStateSig.Get()
+								if a.imgOutPath == "" {
+									return "未设置保存目录 (请选择)"
+								}
+								return a.imgOutPath
+							}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colText), s.MaxLines(1))
 						})
 
-						if ui.Button(c, "更改保存目录").Disabled(a.imgIsProcessing).Clicked() {
-							go func() {
-								paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-									Title:     "选择转换后图片保存目录",
-									Directory: true,
-								})
-								if err == nil && len(paths) > 0 {
-									a.update(func() {
-										a.imgOutPath = paths[0]
+						ui.Button("更改保存目录").
+							Disabled(func() bool {
+								_ = a.imgStateSig.Get()
+								return a.imgIsProcessing
+							}).
+							OnClick(func() {
+								go func() {
+									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+										Title:     "选择转换后图片保存目录",
+										Directory: true,
 									})
-								}
-							}()
-						}
+									if err == nil && len(paths) > 0 {
+										a.update(func() {
+											a.imgOutPath = paths[0]
+										}, a.imgStateSig)
+									}
+								}()
+							})
 					})
 
 				// Progress bar if processing
-				if a.imgShowProgress {
-					ui.Column(c).Gap(6).Children(func() {
-						ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Spinner(c)
-								ui.Textf(c, "正在处理: %s", a.imgCurFile).FontSize(11).Font("monospace").TextColor(p.AccentText)
+				ui.Show(func() bool {
+					_ = a.imgStateSig.Get()
+					return a.imgShowProgress
+				}, func() {
+					ui.Column().Style(s.Gap(6)).Children(func() {
+						ui.Row().Style(s.Justify(s.SpaceBetween)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+								ui.Spinner()
+								ui.Text(func() string {
+									_ = a.imgStateSig.Get()
+									return fmt.Sprintf("正在处理: %s", a.imgCurFile)
+								}).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(colAccentText))
 							})
-							ui.Textf(c, "%d / %d (%d%%)", a.imgDoneCount, len(a.imgFiles), a.imgProgress).
-								FontSize(11).
-								Bold().
-								Font("monospace").
-								TextColor(p.AccentText)
+							ui.Text(func() string {
+								_ = a.imgStateSig.Get()
+								return fmt.Sprintf("%d / %d (%d%%)", a.imgDoneCount, len(a.imgFiles), a.imgProgress)
+							}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colAccentText))
 						})
-						ui.Progress(c, float64(a.imgProgress)/100.0)
+						ui.ProgressBar(func() float64 {
+							_ = a.imgStateSig.Get()
+							return float64(a.imgProgress) / 100.0
+						})
 					})
-				}
+				})
 
 				// Execute Action Button
-				ui.Row(c).Justify(ui.End).Padding(4, 0, 0).Children(func() {
-					btn := ui.PrimaryButton(c, fmt.Sprintf("开始批量转换 (%d 张图片)", len(a.imgFiles))).
-						Width(200).
-						Height(36).
-						Disabled(a.imgIsProcessing || len(a.imgFiles) == 0 || a.imgOutPath == "")
-
-					if btn.Clicked() {
-						a.startBatchTransform(c)
-					}
+				ui.Row().Style(s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
+					ui.PrimaryButton(func() string {
+						_ = a.imgStateSig.Get()
+						return fmt.Sprintf("开始批量转换 (%d 张图片)", len(a.imgFiles))
+					}).
+						Style(s.Width(200), s.Height(36)).
+						Disabled(func() bool {
+							_ = a.imgStateSig.Get()
+							return a.imgIsProcessing || len(a.imgFiles) == 0 || a.imgOutPath == ""
+						}).
+						OnClick(func() {
+							a.startBatchTransform()
+						})
 				})
 			})
 		})
 
-		// 4. Render Crop Modal if open
-		a.renderCropModal(c)
+		// 4. Render Crop Modal
+		a.renderCropModal()
 	})
 }
 
@@ -480,7 +557,7 @@ func (a *App) addImages(paths []string) {
 					a.imgOpts.CropWidth = info.Width
 					a.imgOpts.CropHeight = info.Height
 				}
-			})
+			}, a.imgStateSig)
 		}
 	}()
 }
@@ -499,10 +576,16 @@ func (a *App) removeImage(index int) {
 			a.imgOpts.CropWidth = a.imgInfos[0].Width
 			a.imgOpts.CropHeight = a.imgInfos[0].Height
 		}
+		a.syncSignals()
+		bumpSig(a.imgStateSig)
 	}
 }
 
-func (a *App) startBatchTransform(c *ui.Context) {
+func (a *App) startBatchTransform() {
+	if a.imgIsProcessing {
+		return
+	}
+	c := ui.Current()
 	if len(a.imgFiles) == 0 {
 		c.Toast("请先添加图片文件")
 		return
@@ -516,6 +599,7 @@ func (a *App) startBatchTransform(c *ui.Context) {
 	a.imgShowProgress = true
 	a.imgProgress = 0
 	a.imgDoneCount = 0
+	bumpSig(a.imgStateSig)
 
 	files := slices.Clone(a.imgFiles)
 	opts := a.imgOpts
@@ -523,209 +607,280 @@ func (a *App) startBatchTransform(c *ui.Context) {
 
 	go func() {
 		success, fail := services.BatchTransform(files, opts, func(done, total int, current string) {
-			pct := done * 100 / total
-			a.update(func() {
+			pct := 0
+			if total > 0 {
+				pct = done * 100 / total
+			}
+			a.updateSignals(func() {
 				a.imgProgress = pct
 				a.imgDoneCount = done
 				a.imgCurFile = current
-			})
+			}, a.imgStateSig)
 		})
 
-		a.update(func() {
+		a.updateSignals(func() {
 			a.imgIsProcessing = false
 			a.imgShowProgress = false
-			msg := fmt.Sprintf("批量转换完成: 成功 %d, 失败 %d", success, fail)
-			a.Toast(msg)
-		})
+		}, a.imgStateSig)
+		a.Toast(fmt.Sprintf("批量转换完成: 成功 %d, 失败 %d", success, fail))
 	}()
 }
 
-func (a *App) renderEncoderSettingsCard(c *ui.Context) {
-	p := a.palette(c)
-	busy := (a.imgTab == 0 && a.imgIsProcessing) || (a.imgTab == 1 && a.folderIsProcessing)
-	Card(c, "格式与编码参数", nil, func() {
-		if ui.Button(c, "恢复默认参数").Disabled(busy).Clicked() {
+func (a *App) renderEncoderSettingsCard() {
+	busy := func() bool {
+		_ = a.imgStateSig.Get()
+		tab := a.imgTabSig.Get()
+		return (tab == 0 && a.imgIsProcessing) || (tab == 1 && a.folderIsProcessing)
+	}
+
+	Card("格式与编码参数", nil, func() {
+		ui.Button("恢复默认参数").Disabled(busy).OnClick(func() {
 			a.resetImageEncoderOpts()
-			c.Toast("已恢复默认编码参数")
-		}
+			ui.Current().Toast("已恢复默认编码参数")
+		})
 	}, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			SectionLabel(c, "目标保存格式")
-			ui.Row(c).Gap(6).Wrap().Children(func() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
+			SectionLabel("目标保存格式")
+			ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 				for _, enc := range imageEncoders {
 					e := enc
-					if OptionChip(c, strings.ToUpper(e), a.imgOpts.Encoder == e, false) {
-						a.imgOpts.Encoder = e
-					}
+					OptionChip(
+						strings.ToUpper(e),
+						func() bool {
+							_ = a.imgStateSig.Get()
+							return a.imgOpts.Encoder == e
+						},
+						nil,
+						func() {
+							a.imgOpts.Encoder = e
+							bumpSig(a.imgStateSig)
+						},
+					)
 				}
 			})
 
-			// 当前所选格式的简要说明
-			introKey := strings.ToLower(a.imgOpts.Encoder)
-			switch introKey {
-			case "jpeg":
-				introKey = "jpg"
-			case "tif":
-				introKey = "tiff"
-			}
-			if intro, ok := imageFormatIntros[introKey]; ok {
-				introBox := ui.Row(c).Gap(8).AlignItems(ui.Start).Padding(8, 10).Radius(6).Background(p.SubPanel).Border(1, p.Border)
-				introBox.Children(func() {
-					ui.Icon(c, IconInfo).Size(13, 13).TextColor(p.AccentText)
-					ui.Column(c).Grow(1).Children(func() {
-						ui.Text(c, intro).FontSize(11).TextColor(p.TextSecondary).Wrap()
+			ui.DynamicOn(func() string {
+				_ = a.imgStateSig.Get()
+				return a.imgOpts.Encoder
+			}, func(encoder string) {
+				// 当前所选格式的简要说明
+				introKey := strings.ToLower(encoder)
+				switch introKey {
+				case "jpeg":
+					introKey = "jpg"
+				case "tif":
+					introKey = "tiff"
+				}
+				if intro, ok := imageFormatIntros[introKey]; ok {
+					introBox := ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Padding(8, 10), s.Radius(6), s.Background(colSubPanel), s.BorderWidth(1), s.BorderColor(colBorder))
+					introBox.Children(func() {
+						ui.Icon(IconInfo).Style(s.Width(13), s.Height(13), s.TextColor(colAccentText))
+						ui.Column().Style(s.Grow(1)).Children(func() {
+							ui.Text(intro).Style(s.FontSize(11), s.TextColor(colTextSecondary))
+						})
 					})
-				})
-			}
+				}
 
-			// Detailed options per format
-			switch a.imgOpts.Encoder {
-			case "jpg", "jpeg":
-				ui.Column(c).Gap(8).Children(func() {
-					SectionLabel(c, fmt.Sprintf("JPEG 压缩质量: %d", a.imgOpts.JpgQuality))
-					qVal := float64(a.imgOpts.JpgQuality)
-					if ui.Slider(c, &qVal, 1, 100).Changed() {
-						a.imgOpts.JpgQuality = int(qVal)
-					}
-					ui.Text(c, "质量 95 ≈ 存档级（自动启用全色采样）；85–90 为体积/画质平衡档。").FontSize(11).TextColor(p.TextMuted)
-				})
+				// Detailed options per format
+				switch encoder {
+				case "jpg", "jpeg":
+					ui.Column().Style(s.Gap(8)).Children(func() {
+						SectionLabel(func() string {
+							return fmt.Sprintf("JPEG 压缩质量: %d", int(a.imgJpgQualitySig.Get()))
+						})
+						ui.Slider(a.imgJpgQualitySig, 1, 100).OnChange(func() {
+							a.imgOpts.JpgQuality = int(a.imgJpgQualitySig.Peek())
+						})
+						ui.Text("质量 95 ≈ 存档级（自动启用全色采样）；85–90 为体积/画质平衡档。").Style(s.FontSize(11), s.TextColor(colTextMuted))
+					})
 
-			case "png":
-				ui.Column(c).Gap(8).Children(func() {
-					SectionLabel(c, "PNG 压缩策略")
-					ui.Text(c, "无损格式：压缩策略只影响速度与体积，不影响画质。").FontSize(11).TextColor(p.TextMuted)
-					ui.Row(c).Gap(6).Wrap().Children(func() {
-						for _, pc := range pngCompressOptions {
-							opt := pc
-							if OptionChip(c, opt.Name, a.imgOpts.PngCompression == opt.Value, false) {
-								a.imgOpts.PngCompression = opt.Value
+				case "png":
+					ui.Column().Style(s.Gap(8)).Children(func() {
+						SectionLabel("PNG 压缩策略")
+						ui.Text("无损格式：压缩策略只影响速度与体积，不影响画质。").Style(s.FontSize(11), s.TextColor(colTextMuted))
+						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+							for _, pc := range pngCompressOptions {
+								opt := pc
+								OptionChip(
+									opt.Name,
+									func() bool {
+										_ = a.imgStateSig.Get()
+										return a.imgOpts.PngCompression == opt.Value
+									},
+									nil,
+									func() {
+										a.imgOpts.PngCompression = opt.Value
+										bumpSig(a.imgStateSig)
+									},
+								)
 							}
-						}
+						})
 					})
-				})
 
-			case "webp":
-				ui.Column(c).Gap(10).Children(func() {
-					SectionLabel(c, fmt.Sprintf("WebP 质量: %d", a.imgOpts.WebpQuality))
-					qVal := float64(a.imgOpts.WebpQuality)
-					if ui.Slider(c, &qVal, 1, 100).Changed() {
-						a.imgOpts.WebpQuality = int(qVal)
-					}
-					ui.Checkbox(c, &a.imgOpts.WebpLossless, "无损压缩 (Lossless)")
-					ui.Text(c, "质量 90 ≈ JPG 95 同档画质、体积更小；无损模式适合截图与图标。").FontSize(11).TextColor(p.TextMuted)
-				})
+				case "webp":
+					ui.Column().Style(s.Gap(10)).Children(func() {
+						SectionLabel(func() string {
+							return fmt.Sprintf("WebP 质量: %d", int(a.imgWebpQualitySig.Get()))
+						})
+						ui.Slider(a.imgWebpQualitySig, 1, 100).OnChange(func() {
+							a.imgOpts.WebpQuality = int(a.imgWebpQualitySig.Peek())
+						})
+						ui.Checkbox(a.imgWebpLosslessSig, "无损压缩 (Lossless)").OnChange(func() {
+							a.imgOpts.WebpLossless = a.imgWebpLosslessSig.Peek()
+						})
+						ui.Text("质量 90 ≈ JPG 95 同档画质、体积更小；无损模式适合截图与图标。").Style(s.FontSize(11), s.TextColor(colTextMuted))
+					})
 
-			case "gif":
-				ui.Column(c).Gap(10).Children(func() {
-					SectionLabel(c, fmt.Sprintf("色彩数量: %d", a.imgOpts.GifNumColors))
-					cVal := float64(a.imgOpts.GifNumColors)
-					if ui.Slider(c, &cVal, 2, 256).Changed() {
-						a.imgOpts.GifNumColors = int(cVal)
-					}
-					ui.Text(c, "256 为 GIF 调色板上限；抽帧可缩小动图体积。").FontSize(11).TextColor(p.TextMuted)
+				case "gif":
+					ui.Column().Style(s.Gap(10)).Children(func() {
+						SectionLabel(func() string {
+							return fmt.Sprintf("色彩数量: %d", int(a.imgGifNumColorsSig.Get()))
+						})
+						ui.Slider(a.imgGifNumColorsSig, 2, 256).OnChange(func() {
+							a.imgOpts.GifNumColors = int(a.imgGifNumColorsSig.Peek())
+						})
+						ui.Text("256 为 GIF 调色板上限；抽帧可缩小动图体积。").Style(s.FontSize(11), s.TextColor(colTextMuted))
 
-					SectionLabel(c, "抽帧处理")
-					ui.Row(c).Gap(6).Wrap().Children(func() {
-						for _, gd := range gifDropOptions {
-							g := gd
-							if OptionChip(c, g.Name, a.imgOpts.GifDropRate == g.Value, false) {
-								a.imgOpts.GifDropRate = g.Value
+						SectionLabel("抽帧处理")
+						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+							for _, gd := range gifDropOptions {
+								g := gd
+								OptionChip(
+									g.Name,
+									func() bool {
+										_ = a.imgStateSig.Get()
+										return a.imgOpts.GifDropRate == g.Value
+									},
+									nil,
+									func() {
+										a.imgOpts.GifDropRate = g.Value
+										bumpSig(a.imgStateSig)
+									},
+								)
 							}
-						}
+						})
+						ui.Checkbox(a.imgGifDrawOnBeforeSig, "在前一帧上绘制").OnChange(func() {
+							a.imgOpts.GifDrawOnBefore = a.imgGifDrawOnBeforeSig.Peek()
+						})
 					})
-					ui.Checkbox(c, &a.imgOpts.GifDrawOnBefore, "在前一帧上绘制")
-				})
 
-			case "avif":
-				ui.Column(c).Gap(10).Children(func() {
-					SectionLabel(c, fmt.Sprintf("AVIF 图像质量: %d", a.imgOpts.AvifQuality))
-					qVal := float64(a.imgOpts.AvifQuality)
-					if ui.Slider(c, &qVal, 1, 100).Changed() {
-						a.imgOpts.AvifQuality = int(qVal)
-					}
+				case "avif":
+					ui.Column().Style(s.Gap(10)).Children(func() {
+						SectionLabel(func() string {
+							return fmt.Sprintf("AVIF 图像质量: %d", int(a.imgAvifQualitySig.Get()))
+						})
+						ui.Slider(a.imgAvifQualitySig, 1, 100).OnChange(func() {
+							a.imgOpts.AvifQuality = int(a.imgAvifQualitySig.Peek())
+						})
 
-					SectionLabel(c, fmt.Sprintf("Alpha 质量: %d", a.imgOpts.AvifQualityAlpha))
-					aqVal := float64(a.imgOpts.AvifQualityAlpha)
-					if ui.Slider(c, &aqVal, 1, 100).Changed() {
-						a.imgOpts.AvifQualityAlpha = int(aqVal)
-					}
+						SectionLabel(func() string {
+							return fmt.Sprintf("Alpha 质量: %d", int(a.imgAvifQualityAlphaSig.Get()))
+						})
+						ui.Slider(a.imgAvifQualityAlphaSig, 1, 100).OnChange(func() {
+							a.imgOpts.AvifQualityAlpha = int(a.imgAvifQualityAlphaSig.Peek())
+						})
 
-					SectionLabel(c, fmt.Sprintf("编码速度: %d (0 最高质量, 10 最快)", a.imgOpts.AvifSpeed))
-					spVal := float64(a.imgOpts.AvifSpeed)
-					if ui.Slider(c, &spVal, 0, 10).Changed() {
-						a.imgOpts.AvifSpeed = int(spVal)
-					}
+						SectionLabel(func() string {
+							return fmt.Sprintf("编码速度: %d (0 最高质量, 10 最快)", int(a.imgAvifSpeedSig.Get()))
+						})
+						ui.Slider(a.imgAvifSpeedSig, 0, 10).OnChange(func() {
+							a.imgOpts.AvifSpeed = int(a.imgAvifSpeedSig.Peek())
+						})
 
-					SectionLabel(c, "编码器核心")
-					ui.Row(c).Gap(6).Wrap().Children(func() {
-						for _, ae := range avifEncoderOptions {
-							enc := ae
-							if OptionChip(c, enc.Name, a.imgOpts.AvifEncoder == enc.Value, false) {
-								a.imgOpts.AvifEncoder = enc.Value
+						SectionLabel("编码器核心")
+						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+							for _, ae := range avifEncoderOptions {
+								enc := ae
+								OptionChip(
+									enc.Name,
+									func() bool {
+										_ = a.imgStateSig.Get()
+										return a.imgOpts.AvifEncoder == enc.Value
+									},
+									nil,
+									func() {
+										a.imgOpts.AvifEncoder = enc.Value
+										bumpSig(a.imgStateSig)
+									},
+								)
 							}
-						}
+						})
+						ui.Text("质量 60 为 libavif 官方默认档；速度 10 最快，调低仅省约 5% 体积但慢数倍，批处理建议保持 10。").Style(s.FontSize(11), s.TextColor(colTextMuted))
 					})
-					ui.Text(c, "质量 60 为 libavif 官方默认档；速度 10 最快，调低仅省约 5% 体积但慢数倍，批处理建议保持 10。").FontSize(11).TextColor(p.TextMuted)
-				})
 
-			case "heic":
-				ui.Column(c).Gap(10).Children(func() {
-					SectionLabel(c, fmt.Sprintf("HEIC 图像质量: %d", a.imgOpts.HeicQuality))
-					hqVal := float64(a.imgOpts.HeicQuality)
-					if ui.Slider(c, &hqVal, 1, 100).Changed() {
-						a.imgOpts.HeicQuality = int(hqVal)
-					}
-					ui.Checkbox(c, &a.imgOpts.HeicLossless, "无损压缩 (Lossless)")
-					ui.Text(c, "质量 60 ≈ JPG 95 同档画质、体积约减半。").FontSize(11).TextColor(p.TextMuted)
-				})
+				case "heic":
+					ui.Column().Style(s.Gap(10)).Children(func() {
+						SectionLabel(func() string {
+							return fmt.Sprintf("HEIC 图像质量: %d", int(a.imgHeicQualitySig.Get()))
+						})
+						ui.Slider(a.imgHeicQualitySig, 1, 100).OnChange(func() {
+							a.imgOpts.HeicQuality = int(a.imgHeicQualitySig.Peek())
+						})
+						ui.Checkbox(a.imgHeicLosslessSig, "无损压缩 (Lossless)").OnChange(func() {
+							a.imgOpts.HeicLossless = a.imgHeicLosslessSig.Peek()
+						})
+						ui.Text("质量 60 ≈ JPG 95 同档画质、体积约减半。").Style(s.FontSize(11), s.TextColor(colTextMuted))
+					})
 
-			case "jxl":
-				ui.Column(c).Gap(10).Children(func() {
-					SectionLabel(c, fmt.Sprintf("JPEG XL 图像质量: %d", a.imgOpts.JxlQuality))
-					jqVal := float64(a.imgOpts.JxlQuality)
-					if ui.Slider(c, &jqVal, 1, 100).Changed() {
-						a.imgOpts.JxlQuality = int(jqVal)
-					}
-					ui.Checkbox(c, &a.imgOpts.JxlLossless, "无损压缩 (Lossless)")
-					ui.Text(c, "质量 90 为官方「视觉无损」默认档；无损模式完全还原像素。").FontSize(11).TextColor(p.TextMuted)
-				})
+				case "jxl":
+					ui.Column().Style(s.Gap(10)).Children(func() {
+						SectionLabel(func() string {
+							return fmt.Sprintf("JPEG XL 图像质量: %d", int(a.imgJxlQualitySig.Get()))
+						})
+						ui.Slider(a.imgJxlQualitySig, 1, 100).OnChange(func() {
+							a.imgOpts.JxlQuality = int(a.imgJxlQualitySig.Peek())
+						})
+						ui.Checkbox(a.imgJxlLosslessSig, "无损压缩 (Lossless)").OnChange(func() {
+							a.imgOpts.JxlLossless = a.imgJxlLosslessSig.Peek()
+						})
+						ui.Text("质量 90 为官方「视觉无损」默认档；无损模式完全还原像素。").Style(s.FontSize(11), s.TextColor(colTextMuted))
+					})
 
-			case "ico", "icns":
-				ui.Row(c).Padding(8, 0).Center().Children(func() {
-					ui.Text(c, "图标条目尺寸自动生成，无需额外配置参数。").
-						FontSize(11).
-						TextColor(p.TextMuted)
-				})
+				case "ico", "icns":
+					ui.Row().Style(s.Padding(8, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text("图标条目尺寸自动生成，无需额外配置参数。").
+							Style(s.FontSize(11), s.TextColor(colTextMuted))
+					})
 
-			default:
-				ui.Row(c).Padding(10).Center().Children(func() {
-					ui.Text(c, "此格式采用标准压缩算法，无需额外配置参数。").
-						FontSize(11).
-						TextColor(p.TextMuted)
-				})
-			}
+				default:
+					ui.Row().Style(s.Padding(10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text("此格式采用标准压缩算法，无需额外配置参数。").
+							Style(s.FontSize(11), s.TextColor(colTextMuted))
+					})
+				}
+			})
 		})
 	})
 }
 
-func (a *App) viewImageFolder(c *ui.Context) {
-	p := a.palette(c)
+func (a *App) viewImageFolder() {
+	srcDragSig := ui.NewSignal(false)
+	folderBusy := func() bool {
+		_ = a.imgStateSig.Get()
+		return a.folderIsProcessing
+	}
 
-	ui.Column(c).Gap(14).Children(func() {
+	ui.Column().Style(s.Gap(14)).Children(func() {
 		// 1. Source Folder & Save Destination Card
-		Card(c, "文件夹与存储策略", IconFolder, nil, func() {
-			ui.Column(c).Gap(12).Children(func() {
+		Card("文件夹与存储策略", IconFolder, nil, func() {
+			ui.Column().Style(s.Gap(12)).Children(func() {
 				// 源文件夹拖拽与选择
-				srcDropZone := ui.Row(c).
-					Padding(12, 14).
-					Radius(6).
-					Background(p.SubPanel).
-					Border(1, p.Border).
-					AlignItems(ui.Center).
-					Justify(ui.SpaceBetween)
-
-				if !a.folderIsProcessing {
-					if dropped := srcDropZone.DroppedFiles(); len(dropped) > 0 {
+				srcDropZone := ui.Row().
+					Style(
+						s.Padding(12, 14), s.Radius(6),
+						s.Align(s.Center), s.Justify(s.SpaceBetween),
+						s.Dynamic(func() s.Attr {
+							if srcDragSig.Get() {
+								return s.Of(s.Background(colAccentSoft), s.BorderWidth(2), s.BorderColor(colAccent))
+							}
+							return s.Of(s.Background(colSubPanel), s.BorderWidth(1), s.BorderColor(colBorder))
+						}),
+					).
+					OnFileDrop(func(dropped []string) {
+						srcDragSig.Set(false)
+						if a.folderIsProcessing || len(dropped) == 0 {
+							return
+						}
 						path := dropped[0]
 						if fi, err := os.Stat(path); err == nil {
 							if fi.IsDir() {
@@ -734,27 +889,33 @@ func (a *App) viewImageFolder(c *ui.Context) {
 								a.setFolderSrc(filepath.Dir(path))
 							}
 						}
-					}
-					if srcDropZone.FileDragOver() {
-						srcDropZone.Border(2, p.Accent).Background(p.AccentSoft)
-					}
-				}
-
-				srcDropZone.Children(func() {
-					ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, "源文件夹 (支持拖拽文件夹至此处)").FontSize(12).Bold().TextColor(p.Text)
-						srcDisplay := a.folderSrcPath
-						if srcDisplay == "" {
-							srcDisplay = "尚未选择文件夹 (请点击右侧选择或拖入)"
-						}
-						col := p.TextMuted
-						if a.folderSrcPath != "" {
-							col = p.AccentText
-						}
-						ui.Text(c, srcDisplay).FontSize(11).Font("monospace").TextColor(col).MaxLines(1)
+					}).
+					OnFileDragOver(func(over bool) {
+						srcDragSig.Set(over && !a.folderIsProcessing)
 					})
 
-					if ui.Button(c, "选择源文件夹").Disabled(a.folderIsProcessing).Clicked() {
+				srcDropZone.Children(func() {
+					ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(0)).Children(func() {
+						ui.Text("源文件夹 (支持拖拽文件夹至此处)").Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(colText))
+						ui.Text(func() string {
+							_ = a.imgStateSig.Get()
+							if a.folderSrcPath == "" {
+								return "尚未选择文件夹 (请点击右侧选择或拖入)"
+							}
+							return a.folderSrcPath
+						}).Style(
+							s.FontSize(11), s.Font("monospace"), s.MaxLines(1),
+							s.TextColor(func() s.Color {
+								_ = a.imgStateSig.Get()
+								if a.folderSrcPath != "" {
+									return colAccentText()
+								}
+								return colTextMuted()
+							}),
+						)
+					})
+
+					ui.Button("选择源文件夹").Disabled(folderBusy).OnClick(func() {
 						go func() {
 							paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 								Title:     "选择待转换图片所在的源文件夹",
@@ -763,61 +924,85 @@ func (a *App) viewImageFolder(c *ui.Context) {
 							if err == nil && len(paths) > 0 {
 								a.update(func() {
 									a.setFolderSrc(paths[0])
-								})
+								}, a.imgStateSig)
 							}
 						}()
-					}
+					})
 				})
 
 				// 存储模式切换：另存到新目录 vs 直接替换原文件
-				SectionLabel(c, "输出目标与存储模式")
-				ui.Row(c).Gap(8).Wrap().Children(func() {
-					if OptionChip(c, "另存至指定新目录 (推荐)", !a.folderReplaceOrig, a.folderIsProcessing) {
-						a.folderReplaceOrig = false
-					}
-					if OptionChipDanger(c, "直接替换原文件 (原图将被删除/覆盖)", a.folderReplaceOrig, a.folderIsProcessing) {
-						a.folderReplaceOrig = true
-					}
+				SectionLabel("输出目标与存储模式")
+				ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+					OptionChip(
+						"另存至指定新目录 (推荐)",
+						func() bool {
+							_ = a.imgStateSig.Get()
+							return !a.folderReplaceOrig
+						},
+						folderBusy,
+						func() {
+							a.folderReplaceOrig = false
+							bumpSig(a.imgStateSig)
+						},
+					)
+					OptionChipDanger(
+						"直接替换原文件 (原图将被删除/覆盖)",
+						func() bool {
+							_ = a.imgStateSig.Get()
+							return a.folderReplaceOrig
+						},
+						folderBusy,
+						func() {
+							a.folderReplaceOrig = true
+							bumpSig(a.imgStateSig)
+						},
+					)
 				})
 
 				// 针对模式展开的配置项
-				if !a.folderReplaceOrig {
+				ui.Show(func() bool {
+					_ = a.imgStateSig.Get()
+					return !a.folderReplaceOrig
+				}, func() {
 					// 另存模式下的目标目录和保持目录树
-					ui.Row(c).
-						Padding(10, 12).
-						Radius(6).
-						Background(p.SubPanel).
-						Border(1, p.Border).
-						AlignItems(ui.Center).
-						Justify(ui.SpaceBetween).
+					ui.Row().
+						Style(s.Padding(10, 12), s.Radius(6), s.Background(colSubPanel), s.BorderWidth(1), s.BorderColor(colBorder), s.Align(s.Center), s.Justify(s.SpaceBetween)).
 						Children(func() {
-							displayOut := a.folderOutPath
-							if displayOut == "" {
-								if a.folderSrcPath != "" {
-									displayOut = a.folderSrcPath + "_converted"
-								} else {
-									displayOut = "默认存至: 原目录同级 [原文件夹名]_converted"
-								}
-							}
-							ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-								ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, "转换后图片保存目录").FontSize(11).TextColor(p.TextMuted)
-									if a.folderSrcPath != "" && !a.folderOutCustom {
-										PillBadge(c, "默认原目录旁")
-									}
+							ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+								ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+									ui.Text("转换后图片保存目录").Style(s.FontSize(11), s.TextColor(colTextMuted))
+									ui.Show(func() bool {
+										_ = a.imgStateSig.Get()
+										return a.folderSrcPath != "" && !a.folderOutCustom
+									}, func() {
+										PillBadge("默认原目录旁")
+									})
 								})
-								ui.Text(c, displayOut).FontSize(11).Bold().Font("monospace").TextColor(p.Text).MaxLines(1)
+								ui.Text(func() string {
+									_ = a.imgStateSig.Get()
+									if a.folderOutPath != "" {
+										return a.folderOutPath
+									}
+									if a.folderSrcPath != "" {
+										return a.folderSrcPath + "_converted"
+									}
+									return "默认存至: 原目录同级 [原文件夹名]_converted"
+								}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colText), s.MaxLines(1))
 							})
 
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-								if a.folderOutCustom && a.folderSrcPath != "" {
-									if ui.Button(c, "恢复默认").Disabled(a.folderIsProcessing).Clicked() {
+							ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+								ui.Show(func() bool {
+									_ = a.imgStateSig.Get()
+									return a.folderOutCustom && a.folderSrcPath != ""
+								}, func() {
+									ui.Button("恢复默认").Disabled(folderBusy).OnClick(func() {
 										a.folderOutPath = a.folderSrcPath + "_converted"
 										a.folderOutCustom = false
-									}
-								}
+										bumpSig(a.imgStateSig)
+									})
+								})
 
-								if ui.Button(c, "更改保存目录").Disabled(a.folderIsProcessing).Clicked() {
+								ui.Button("更改保存目录").Disabled(folderBusy).OnClick(func() {
 									go func() {
 										paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 											Title:     "选择全量图片保存目录",
@@ -827,147 +1012,184 @@ func (a *App) viewImageFolder(c *ui.Context) {
 											a.update(func() {
 												a.folderOutPath = paths[0]
 												a.folderOutCustom = true
-											})
+											}, a.imgStateSig)
 										}
 									}()
-								}
+								})
 							})
 						})
 
-					ui.Checkbox(c, &a.folderKeepTree, "保持原有的子目录层级结构 (镜像目录树)")
-				} else {
+					ui.Checkbox(a.folderKeepTreeSig, "保持原有的子目录层级结构 (镜像目录树)").OnChange(func() {
+						a.folderKeepTree = a.folderKeepTreeSig.Peek()
+					})
+				}, func() {
 					// 替换模式下的警告提示
-					AlertBanner(c, BadgeDanger, "高风险提示：直接替换原文件模式", "1. 与目标格式同名的文件将被直接覆盖写入。\n2. 格式变更的旧文件（如原 PNG 转 WebP 成功后）原文件将被永久删除。\n3. 此操作不可撤销，请务必确认重要原图已做好备份。", nil)
-				}
+					AlertBanner(BadgeDanger, "高风险提示：直接替换原文件模式", "1. 与目标格式同名的文件将被直接覆盖写入。\n2. 格式变更的旧文件（如原 PNG 转 WebP 成功后）原文件将被永久删除。\n3. 此操作不可撤销，请务必确认重要原图已做好备份。", nil)
+				})
 			})
 		})
 
 		// 2. Filter & Skip Strategy Card
-		Card(c, "遍历与过滤规则", nil, nil, func() {
-			ui.Column(c).Gap(8).Children(func() {
-				ui.Row(c).Gap(20).Wrap().Children(func() {
-					ui.Checkbox(c, &a.folderRecursive, "递归遍历所有子文件夹 (深度扫描)")
-					ui.Checkbox(c, &a.folderSkipSame, "跳过同格式文件的重新压缩 (另存时直接复制，替换时跳过)")
+		Card("遍历与过滤规则", nil, nil, func() {
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(20), s.Wrap(true)).Children(func() {
+					ui.Checkbox(a.folderRecursiveSig, "递归遍历所有子文件夹 (深度扫描)").OnChange(func() {
+						a.folderRecursive = a.folderRecursiveSig.Peek()
+					})
+					ui.Checkbox(a.folderSkipSameSig, "跳过同格式文件的重新压缩 (另存时直接复制，替换时跳过)").OnChange(func() {
+						a.folderSkipSame = a.folderSkipSameSig.Peek()
+					})
 				})
-				ui.Text(c, "开启后：另存新目录时对同格式图片直接快速复制（零画质损失）；替换模式下则完全跳过。").
-					FontSize(11).
-					TextColor(p.TextMuted)
-				ui.Text(c, "遇到不受支持的文件格式或损坏图片时自动跳过，不会中断整体任务。").
-					FontSize(11).
-					TextColor(p.TextMuted)
+				ui.Text("开启后：另存新目录时对同格式图片直接快速复制（零画质损失）；替换模式下则完全跳过。").
+					Style(s.FontSize(11), s.TextColor(colTextMuted))
+				ui.Text("遇到不受支持的文件格式或损坏图片时自动跳过，不会中断整体任务。").
+					Style(s.FontSize(11), s.TextColor(colTextMuted))
 			})
 		})
 
 		// 3. Encoder Configuration Card (复用)
-		a.renderEncoderSettingsCard(c)
+		a.renderEncoderSettingsCard()
 
 		// 4. Execution & Progress Card
-		Card(c, "执行全量转换", nil, nil, func() {
-			ui.Column(c).Gap(12).Children(func() {
+		Card("执行全量转换", nil, nil, func() {
+			ui.Column().Style(s.Gap(12)).Children(func() {
 				// 进度条与状态展示
-				if a.folderShowProgress {
-					ui.Column(c).Gap(6).Children(func() {
-						ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								if a.folderIsProcessing {
-									ui.Spinner(c)
-								}
-								ui.Textf(c, "当前状态: %s", a.folderCurFile).FontSize(11).Font("monospace").TextColor(p.AccentText)
+				ui.Show(func() bool {
+					_ = a.imgStateSig.Get()
+					return a.folderShowProgress
+				}, func() {
+					ui.Column().Style(s.Gap(6)).Children(func() {
+						ui.Row().Style(s.Justify(s.SpaceBetween)).Children(func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+								ui.Show(folderBusy, func() {
+									ui.Spinner()
+								})
+								ui.Text(func() string {
+									_ = a.imgStateSig.Get()
+									return fmt.Sprintf("当前状态: %s", a.folderCurFile)
+								}).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(colAccentText))
 							})
-							ui.Textf(c, "%d / %d (%d%%)", a.folderDoneCount, a.folderTotalCount, a.folderProgress).
-								FontSize(11).
-								Bold().
-								Font("monospace").
-								TextColor(p.AccentText)
+							ui.Text(func() string {
+								_ = a.imgStateSig.Get()
+								return fmt.Sprintf("%d / %d (%d%%)", a.folderDoneCount, a.folderTotalCount, a.folderProgress)
+							}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colAccentText))
 						})
-						ui.Progress(c, float64(a.folderProgress)/100.0)
+						ui.ProgressBar(func() float64 {
+							_ = a.imgStateSig.Get()
+							return float64(a.folderProgress) / 100.0
+						})
 
 						// 统计数量徽标
-						ui.Row(c).Gap(8).Padding(4, 0, 0).Wrap().Children(func() {
-							StatusBadge(c, fmt.Sprintf("成功 %d", a.folderSuccessCount), BadgeSuccess)
-							if a.folderCopiedCount > 0 {
-								StatusBadge(c, fmt.Sprintf("直通复制 %d", a.folderCopiedCount), BadgeAccent)
-							}
-							if a.folderSkippedCount > 0 {
-								StatusBadge(c, fmt.Sprintf("跳过 %d", a.folderSkippedCount), BadgeNeutral)
-							}
-							StatusBadge(c, fmt.Sprintf("失败 %d", a.folderFailCount), BadgeDanger)
+						ui.Row().Style(s.Gap(8), s.Wrap(true), s.Padding(4, 0, 0, 0)).Children(func() {
+							StatusBadge(func() string {
+								_ = a.imgStateSig.Get()
+								return fmt.Sprintf("成功 %d", a.folderSuccessCount)
+							}, BadgeSuccess)
+							ui.Show(func() bool {
+								_ = a.imgStateSig.Get()
+								return a.folderCopiedCount > 0
+							}, func() {
+								StatusBadge(func() string {
+									_ = a.imgStateSig.Get()
+									return fmt.Sprintf("直通复制 %d", a.folderCopiedCount)
+								}, BadgeAccent)
+							})
+							ui.Show(func() bool {
+								_ = a.imgStateSig.Get()
+								return a.folderSkippedCount > 0
+							}, func() {
+								StatusBadge(func() string {
+									_ = a.imgStateSig.Get()
+									return fmt.Sprintf("跳过 %d", a.folderSkippedCount)
+								}, BadgeNeutral)
+							})
+							StatusBadge(func() string {
+								_ = a.imgStateSig.Get()
+								return fmt.Sprintf("失败 %d", a.folderFailCount)
+							}, BadgeDanger)
 						})
 					})
-				}
+				})
 
 				// 开始按钮
-				ui.Row(c).Justify(ui.End).Padding(4, 0, 0).Children(func() {
-					disabled := a.folderIsProcessing || a.folderSrcPath == ""
-					if a.folderReplaceOrig {
-						if DangerActionButton(c, "开始全量替换原文件", 200, 36, disabled) {
-							a.folderConfirmModal = true
-						}
-					} else {
-						btn := ui.PrimaryButton(c, "开始全量批量转换").
-							Width(200).
-							Height(36).
-							Disabled(disabled)
-						if btn.Clicked() {
-							a.startFolderBatchTransform(c)
-						}
+				ui.Row().Style(s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
+					disabled := func() bool {
+						_ = a.imgStateSig.Get()
+						return a.folderIsProcessing || a.folderSrcPath == ""
 					}
+					ui.Show(func() bool {
+						_ = a.imgStateSig.Get()
+						return a.folderReplaceOrig
+					}, func() {
+						DangerActionButton("开始全量替换原文件", 200, 36, disabled, func() {
+							a.folderConfirmModal = true
+							setIfChanged(a.folderConfirmModalSig, true)
+						})
+					}, func() {
+						ui.PrimaryButton("开始全量批量转换").
+							Style(s.Width(200), s.Height(36)).
+							Disabled(disabled).
+							OnClick(func() {
+								a.startFolderBatchTransform()
+							})
+					})
 				})
 			})
 		})
 
 		// 5. 危险操作确认弹窗
-		a.renderFolderConfirmModal(c)
+		a.renderFolderConfirmModal()
 	})
 }
 
-func (a *App) renderFolderConfirmModal(c *ui.Context) {
-	if !a.folderConfirmModal {
-		return
-	}
-	p := a.palette(c)
+func (a *App) renderFolderConfirmModal() {
+	ui.Watch(a.folderConfirmModalSig.Get, func(open, _ bool) {
+		a.folderConfirmModal = open
+	})
 
-	ui.Modal(c, &a.folderConfirmModal, func() {
-		ModalShell(c, 440, func() {
+	ui.Dialog(a.folderConfirmModalSig, func(panel ui.Element) {
+		ModalShell(440, func() {
 			// 头部
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, IconWarn).Size(18, 18).TextColor(p.Danger)
-				ui.Text(c, "全量替换原文件确认").FontSize(15).Bold().TextColor(p.Danger)
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Icon(IconWarn).Style(s.Width(18), s.Height(18), s.TextColor(colDanger))
+				ui.Text("全量替换原文件确认").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(colDanger))
 			})
 
 			// 提示正文
-			ui.Column(c).Gap(8).Children(func() {
-				ui.Text(c, "您即将以「直接替换原文件」模式批量转换以下目录中的所有图片：").
-					FontSize(12).
-					TextColor(p.Text).
-					Wrap()
-				ui.Text(c, a.folderSrcPath).
-					FontSize(11).
-					Bold().
-					Font("monospace").
-					TextColor(p.AccentText).
-					MaxLines(2)
-				ui.Text(c, "重要须知：\n1. 与目标格式扩展名相同的文件将被直接覆盖写入。\n2. 格式变更的旧文件（如原 PNG 转为 WebP 成功后）将被永久删除。\n3. 此操作不可撤销，请务必确认重要数据已做好备份。").
-					FontSize(11).
-					TextColor(p.TextMuted).
-					Wrap()
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				ui.Text("您即将以「直接替换原文件」模式批量转换以下目录中的所有图片：").
+					Style(s.FontSize(12), s.TextColor(colText))
+
+				ui.Text(func() string {
+					_ = a.imgStateSig.Get()
+					return a.folderSrcPath
+				}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colAccentText), s.MaxLines(2))
+
+				ui.Text("重要须知：\n1. 与目标格式扩展名相同的文件将被直接覆盖写入。\n2. 格式变更的旧文件（如原 PNG 转为 WebP 成功后）将被永久删除。\n3. 此操作不可撤销，请务必确认重要数据已做好备份。").
+					Style(s.FontSize(11), s.TextColor(colTextMuted))
 			})
 
 			// 底部按钮
-			ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
+			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+				ui.Button("取消").OnClick(func() {
 					a.folderConfirmModal = false
-				}
-				if DangerButton(c, "我已知晓风险，确认替换", false) {
+					setIfChanged(a.folderConfirmModalSig, false)
+				})
+				DangerButton("我已知晓风险，确认替换", nil, func() {
 					a.folderConfirmModal = false
-					a.startFolderBatchTransform(c)
-				}
+					setIfChanged(a.folderConfirmModalSig, false)
+					a.startFolderBatchTransform()
+				})
 			})
 		})
 	})
 }
 
-func (a *App) startFolderBatchTransform(c *ui.Context) {
+func (a *App) startFolderBatchTransform() {
+	if a.folderIsProcessing {
+		return
+	}
+	c := ui.Current()
 	if a.folderSrcPath == "" {
 		c.Toast("请先选择源文件夹")
 		return
@@ -1000,6 +1222,7 @@ func (a *App) startFolderBatchTransform(c *ui.Context) {
 	a.folderFailCount = 0
 	a.folderSkippedCount = 0
 	a.folderCurFile = "正在扫描文件夹..."
+	bumpSig(a.imgStateSig)
 
 	folderImgOpts := a.imgOpts
 	// 文件夹全量格式转换必须保留原图原始尺寸，绝不执行单图模式下残留的缩放或裁剪
@@ -1028,18 +1251,17 @@ func (a *App) startFolderBatchTransform(c *ui.Context) {
 			if total > 0 {
 				pct = done * 100 / total
 			}
-			a.update(func() {
+			a.updateSignals(func() {
 				a.folderProgress = pct
 				a.folderDoneCount = done
 				a.folderTotalCount = total
 				a.folderCurFile = filepath.Base(current)
-			})
+			}, a.imgStateSig)
 		})
 
-		a.update(func() {
+		a.updateSignals(func() {
 			a.folderIsProcessing = false
 			if err != nil {
-				a.Toast(fmt.Sprintf("批量转换失败: %v", err))
 				return
 			}
 			a.folderSuccessCount = res.SuccessFiles
@@ -1047,20 +1269,56 @@ func (a *App) startFolderBatchTransform(c *ui.Context) {
 			a.folderFailCount = res.FailedFiles
 			a.folderSkippedCount = res.SkippedFiles
 			a.folderCurFile = "全量转换完成"
+		}, a.imgStateSig)
 
-			toastMsg := fmt.Sprintf("全量转换完成! 成功 %d", res.SuccessFiles)
-			if res.CopiedFiles > 0 {
-				toastMsg += fmt.Sprintf(" (含直通复制 %d)", res.CopiedFiles)
-			}
-			if res.SkippedFiles > 0 {
-				toastMsg += fmt.Sprintf(", 跳过 %d", res.SkippedFiles)
-			}
-			if res.FailedFiles > 0 {
-				toastMsg += fmt.Sprintf(", 失败 %d", res.FailedFiles)
-			}
-			a.Toast(toastMsg)
-		})
+		if err != nil {
+			a.Toast(fmt.Sprintf("批量转换失败: %v", err))
+			return
+		}
+		toastMsg := fmt.Sprintf("全量转换完成! 成功 %d", res.SuccessFiles)
+		if res.CopiedFiles > 0 {
+			toastMsg += fmt.Sprintf(" (含直通复制 %d)", res.CopiedFiles)
+		}
+		if res.SkippedFiles > 0 {
+			toastMsg += fmt.Sprintf(", 跳过 %d", res.SkippedFiles)
+		}
+		if res.FailedFiles > 0 {
+			toastMsg += fmt.Sprintf(", 失败 %d", res.FailedFiles)
+		}
+		a.Toast(toastMsg)
 	}()
+}
+
+func (a *App) syncCropTempSignals() {
+	setIfChanged(a.imgCropTempXSig, float64(a.imgCropTempX))
+	setIfChanged(a.imgCropTempYSig, float64(a.imgCropTempY))
+	setIfChanged(a.imgCropTempWSig, float64(a.imgCropTempW))
+	setIfChanged(a.imgCropTempHSig, float64(a.imgCropTempH))
+	bumpSig(a.imgCropDragSig)
+}
+
+func (a *App) clampCropTemp() {
+	if a.imgCropOrigW <= 0 || a.imgCropOrigH <= 0 {
+		return
+	}
+	if a.imgCropTempW > a.imgCropOrigW {
+		a.imgCropTempW = a.imgCropOrigW
+	}
+	if a.imgCropTempH > a.imgCropOrigH {
+		a.imgCropTempH = a.imgCropOrigH
+	}
+	if a.imgCropTempX < 0 {
+		a.imgCropTempX = 0
+	}
+	if a.imgCropTempY < 0 {
+		a.imgCropTempY = 0
+	}
+	if a.imgCropTempX+a.imgCropTempW > a.imgCropOrigW {
+		a.imgCropTempX = max(a.imgCropOrigW-a.imgCropTempW, 0)
+	}
+	if a.imgCropTempY+a.imgCropTempH > a.imgCropOrigH {
+		a.imgCropTempY = max(a.imgCropOrigH-a.imgCropTempH, 0)
+	}
 }
 
 func (a *App) resetCropSelection() {
@@ -1078,9 +1336,13 @@ func (a *App) resetCropSelection() {
 	a.imgCropInitW = 0
 	a.imgCropInitH = 0
 	a.imgCropModalOpen = false
+	a.syncSignals()
+	bumpSig(a.imgStateSig)
+	bumpSig(a.imgCropDragSig)
 }
 
-func (a *App) openCropModal(c *ui.Context) {
+func (a *App) openCropModal() {
+	c := ui.Current()
 	if len(a.imgFiles) == 0 {
 		c.Toast("请先添加一张图片文件")
 		return
@@ -1112,410 +1374,436 @@ func (a *App) openCropModal(c *ui.Context) {
 		a.imgCropTempX = a.imgOpts.CropX
 		a.imgCropTempY = a.imgOpts.CropY
 	}
+	a.clampCropTemp()
 
 	a.imgCropModalOpen = true
+	a.syncCropTempSignals()
+	setIfChanged(a.imgCropModalOpenSig, true)
+	bumpSig(a.imgStateSig)
 }
 
-func (a *App) renderCropModal(c *ui.Context) {
-	if !a.imgCropModalOpen || len(a.imgThumbs) == 0 || a.imgThumbs[0] == nil {
-		return
-	}
-	p := a.palette(c)
+type cropModalKey struct {
+	thumb *ui.Bitmap
+	origW int
+	origH int
+}
 
-	ui.Modal(c, &a.imgCropModalOpen, func() {
-		ModalShell(c, 520, func() {
-			// 1. Header
-			ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, IconImage).Size(18, 18).TextColor(p.AccentText)
-					ui.Text(c, "自由裁剪可视选区").FontSize(15).Bold().TextColor(p.Text)
-				})
-				PillBadge(c, fmt.Sprintf("原图 %d × %d px", a.imgCropOrigW, a.imgCropOrigH))
-			})
+func (a *App) renderCropModal() {
+	ui.Watch(a.imgCropModalOpenSig.Get, func(open, _ bool) {
+		a.imgCropModalOpen = open
+	})
 
-			// 2. Interactive Preview Canvas
-			origW := float32(max(a.imgCropOrigW, 1))
-			origH := float32(max(a.imgCropOrigH, 1))
+	ui.Dialog(a.imgCropModalOpenSig, func(panel ui.Element) {
+		ui.DynamicOn(func() cropModalKey {
+			_ = a.imgStateSig.Get()
+			var thumb *ui.Bitmap
+			if len(a.imgThumbs) > 0 {
+				thumb = a.imgThumbs[0]
+			}
+			return cropModalKey{thumb: thumb, origW: a.imgCropOrigW, origH: a.imgCropOrigH}
+		}, func(key cropModalKey) {
+			if key.thumb == nil {
+				return
+			}
+
+			a.clampCropTemp()
+			thumb := key.thumb
+			origW := float32(max(key.origW, 1))
+			origH := float32(max(key.origH, 1))
 			maxW, maxH := float32(480), float32(260)
 			scale := min(maxW/origW, maxH/origH)
 			dispW := origW * scale
 			dispH := origH * scale
 
-			// Clamp crop coords
-			if a.imgCropTempW > a.imgCropOrigW {
-				a.imgCropTempW = a.imgCropOrigW
-			}
-			if a.imgCropTempH > a.imgCropOrigH {
-				a.imgCropTempH = a.imgCropOrigH
-			}
-			if a.imgCropTempX < 0 {
-				a.imgCropTempX = 0
-			}
-			if a.imgCropTempY < 0 {
-				a.imgCropTempY = 0
-			}
-			if a.imgCropTempX+a.imgCropTempW > a.imgCropOrigW {
-				a.imgCropTempX = a.imgCropOrigW - a.imgCropTempW
-			}
-			if a.imgCropTempY+a.imgCropTempH > a.imgCropOrigH {
-				a.imgCropTempY = a.imgCropOrigH - a.imgCropTempH
-			}
+			ModalShell(520, func() {
+				// 1. Header
+				ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Icon(IconImage).Style(s.Width(18), s.Height(18), s.TextColor(colAccentText))
+						ui.Text("自由裁剪可视选区").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(colText))
+					})
+					PillBadge(fmt.Sprintf("原图 %d × %d px", a.imgCropOrigW, a.imgCropOrigH))
+				})
 
-			boxX := float32(a.imgCropTempX) * scale
-			boxY := float32(a.imgCropTempY) * scale
-			boxW := float32(a.imgCropTempW) * scale
-			boxH := float32(a.imgCropTempH) * scale
+				// 2. Interactive Preview Canvas
+				ui.Row().
+					Style(s.Justify(s.Center)).
+					Children(func() {
+						board := ui.Box().
+							Style(
+								s.Width(dispW), s.Height(dispH), s.Radius(8),
+								s.Background(s.Hex("#0f172a")), s.Overflow(s.Clip),
+								s.Dynamic(func() s.Attr {
+									_ = a.imgCropDragSig.Get()
+									if a.imgCropDragMode == 1 {
+										return s.Cursor(s.CursorGrab)
+									}
+									if a.imgCropDragMode == 2 {
+										return s.Cursor(s.CursorResizeNWSE)
+									}
+									return s.Cursor(s.CursorCrosshair)
+								}),
+							)
 
-			ui.Row(c).
-				Justify(ui.Center).
-				Children(func() {
-					cursor := ui.CursorCrosshair
-					if a.imgCropDragMode == 1 {
-						cursor = ui.CursorGrab
-					} else if a.imgCropDragMode == 2 {
-						cursor = ui.CursorResizeNWSE
-					}
+						// 平滑连续拖拽事件处理器 (支持选区平移、右下角手柄缩放、空白处框选)
+						board.OnPointer(func(ev ui.PointerEvent) {
+							switch ev.Kind {
+							case ui.PointerPress:
+								if ev.Button != 0 {
+									return
+								}
+								boxX := float32(a.imgCropTempX) * scale
+								boxY := float32(a.imgCropTempY) * scale
+								boxW := float32(a.imgCropTempW) * scale
+								boxH := float32(a.imgCropTempH) * scale
 
-					board := ui.Box(c).
-						Size(dispW, dispH).
-						Radius(8).
-						Background(ui.Hex("#0f172a")).
-						Clip().
-						Cursor(cursor)
+								a.imgCropDragStartX = ev.X
+								a.imgCropDragStartY = ev.Y
+								a.imgCropInitX = a.imgCropTempX
+								a.imgCropInitY = a.imgCropTempY
+								a.imgCropInitW = a.imgCropTempW
+								a.imgCropInitH = a.imgCropTempH
 
-					// 平滑连续拖拽事件处理器 (支持选区平移、右下角手柄缩放、空白处框选)
-					board.HandleInput(func(ev ui.InputEvent) bool {
-						switch ev.Kind {
-						case ui.InputPointerDown:
-							if ev.Button != 0 {
-								return false
+								// 检查是否点在右下角手柄区域 (选区右下角 22x22 像素热区)
+								handleSize := float32(22)
+								handleX := boxX + boxW - handleSize
+								handleY := boxY + boxH - handleSize
+								if ev.X >= handleX && ev.X <= boxX+boxW+6 && ev.Y >= handleY && ev.Y <= boxY+boxH+6 {
+									a.imgCropDragMode = 2 // Resize SE Corner
+									bumpSig(a.imgCropDragSig)
+									return
+								}
+
+								// 检查是否点在选区框内部 (平移拖动模式)
+								if ev.X >= boxX && ev.X <= boxX+boxW && ev.Y >= boxY && ev.Y <= boxY+boxH {
+									a.imgCropDragMode = 1 // Move Box
+									bumpSig(a.imgCropDragSig)
+									return
+								}
+
+								// 点在外部空白处：开始拖拽划出新选区
+								a.imgCropDragMode = 3 // Draw New Box
+								origX := int(ev.X / scale)
+								origY := int(ev.Y / scale)
+								if origX < 0 {
+									origX = 0
+								}
+								if origY < 0 {
+									origY = 0
+								}
+								if origX > a.imgCropOrigW {
+									origX = a.imgCropOrigW
+								}
+								if origY > a.imgCropOrigH {
+									origY = a.imgCropOrigH
+								}
+								a.imgCropTempX = origX
+								a.imgCropTempY = origY
+								a.imgCropTempW = 10
+								a.imgCropTempH = 10
+								a.clampCropTemp()
+								a.syncCropTempSignals()
+
+							case ui.PointerMove:
+								if a.imgCropDragMode == 0 {
+									return
+								}
+								dx := ev.X - a.imgCropDragStartX
+								dy := ev.Y - a.imgCropDragStartY
+								origDx := int(dx / scale)
+								origDy := int(dy / scale)
+
+								switch a.imgCropDragMode {
+								case 1: // 选区整体平移，绝对平滑连续跟踪
+									newX := a.imgCropInitX + origDx
+									newY := a.imgCropInitY + origDy
+									if newX < 0 {
+										newX = 0
+									}
+									if newY < 0 {
+										newY = 0
+									}
+									if newX+a.imgCropInitW > a.imgCropOrigW {
+										newX = a.imgCropOrigW - a.imgCropInitW
+									}
+									if newY+a.imgCropInitH > a.imgCropOrigH {
+										newY = a.imgCropOrigH - a.imgCropInitH
+									}
+									if newX < 0 {
+										newX = 0
+									}
+									if newY < 0 {
+										newY = 0
+									}
+									a.imgCropTempX = newX
+									a.imgCropTempY = newY
+									a.syncCropTempSignals()
+
+								case 2: // 右下角缩放手柄拖拽
+									newW := a.imgCropInitW + origDx
+									newH := a.imgCropInitH + origDy
+									if newW < 20 {
+										newW = 20
+									}
+									if newH < 20 {
+										newH = 20
+									}
+									if a.imgCropInitX+newW > a.imgCropOrigW {
+										newW = a.imgCropOrigW - a.imgCropInitX
+									}
+									if a.imgCropInitY+newH > a.imgCropOrigH {
+										newH = a.imgCropOrigH - a.imgCropInitY
+									}
+									a.imgCropTempW = newW
+									a.imgCropTempH = newH
+									a.syncCropTempSignals()
+
+								case 3: // 画布直接拖拽划定新选区矩形
+									startX := int(a.imgCropDragStartX / scale)
+									startY := int(a.imgCropDragStartY / scale)
+									curX := int(ev.X / scale)
+									curY := int(ev.Y / scale)
+
+									minX := min(startX, curX)
+									minY := min(startY, curY)
+									maxX := max(startX, curX)
+									maxY := max(startY, curY)
+
+									if minX < 0 {
+										minX = 0
+									}
+									if minY < 0 {
+										minY = 0
+									}
+									if maxX > a.imgCropOrigW {
+										maxX = a.imgCropOrigW
+									}
+									if maxY > a.imgCropOrigH {
+										maxY = a.imgCropOrigH
+									}
+
+									w := maxX - minX
+									h := maxY - minY
+									if w >= 10 && h >= 10 {
+										a.imgCropTempX = minX
+										a.imgCropTempY = minY
+										a.imgCropTempW = w
+										a.imgCropTempH = h
+										a.syncCropTempSignals()
+									}
+								}
+
+							case ui.PointerRelease, ui.PointerCancel:
+								a.imgCropDragMode = 0
+								bumpSig(a.imgCropDragSig)
 							}
-							a.imgCropDragStartX = ev.X
-							a.imgCropDragStartY = ev.Y
-							a.imgCropInitX = a.imgCropTempX
-							a.imgCropInitY = a.imgCropTempY
-							a.imgCropInitW = a.imgCropTempW
-							a.imgCropInitH = a.imgCropTempH
+						})
 
-							// 检查是否点在右下角手柄区域 (选区右下角 22x22 像素热区)
-							handleSize := float32(22)
-							handleX := boxX + boxW - handleSize
-							handleY := boxY + boxH - handleSize
-							if ev.X >= handleX && ev.X <= boxX+boxW+6 && ev.Y >= handleY && ev.Y <= boxY+boxH+6 {
-								a.imgCropDragMode = 2 // Resize SE Corner
-								return true
-							}
+						board.Children(func() {
+							// 原图底图
+							ui.Image(thumb).Style(s.Width(dispW), s.Height(dispH))
 
-							// 检查是否点在选区框内部 (平移拖动模式)
-							if ev.X >= boxX && ev.X <= boxX+boxW && ev.Y >= boxY && ev.Y <= boxY+boxH {
-								a.imgCropDragMode = 1 // Move Box
-								return true
-							}
+							// 半透明暗色蒙层
+							ui.Box().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGBA(0, 0, 0, 0.5)))
 
-							// 点在外部空白处：开始拖拽划出新选区
-							a.imgCropDragMode = 3 // Draw New Box
-							origX := int(ev.X / scale)
-							origY := int(ev.Y / scale)
-							if origX < 0 {
-								origX = 0
-							}
-							if origY < 0 {
-								origY = 0
-							}
-							if origX > a.imgCropOrigW {
-								origX = a.imgCropOrigW
-							}
-							if origY > a.imgCropOrigH {
-								origY = a.imgCropOrigH
-							}
-							a.imgCropTempX = origX
-							a.imgCropTempY = origY
-							a.imgCropTempW = 10
-							a.imgCropTempH = 10
-							return true
+							// 高亮选区框 (内含微调虚线与九宫格)
+							ui.Box().
+								Style(
+									s.Position(s.Absolute),
+									s.Left(func() float32 { return float32(a.imgCropTempXSig.Get()) * scale }),
+									s.Top(func() float32 { return float32(a.imgCropTempYSig.Get()) * scale }),
+									s.Width(func() float32 { return float32(a.imgCropTempWSig.Get()) * scale }),
+									s.Height(func() float32 { return float32(a.imgCropTempHSig.Get()) * scale }),
+									s.BorderWidth(2), s.BorderColor(s.Hex("#3b82f6")),
+									s.Background(s.RGBA(59, 130, 246, 0.12)), s.Cursor(s.CursorGrab),
+								).
+								Children(func() {
+									// 九宫格参考线
+									ui.Box().Style(s.Position(s.Absolute), s.Left(s.Percent(33.3)), s.Top(0), s.Bottom(0), s.Width(1), s.Background(s.RGBA(255, 255, 255, 0.3)))
+									ui.Box().Style(s.Position(s.Absolute), s.Left(s.Percent(66.6)), s.Top(0), s.Bottom(0), s.Width(1), s.Background(s.RGBA(255, 255, 255, 0.3)))
+									ui.Box().Style(s.Position(s.Absolute), s.Top(s.Percent(33.3)), s.Left(0), s.Right(0), s.Height(1), s.Background(s.RGBA(255, 255, 255, 0.3)))
+									ui.Box().Style(s.Position(s.Absolute), s.Top(s.Percent(66.6)), s.Left(0), s.Right(0), s.Height(1), s.Background(s.RGBA(255, 255, 255, 0.3)))
 
-						case ui.InputPointerMove:
-							if a.imgCropDragMode == 0 {
-								return false
-							}
-							dx := ev.X - a.imgCropDragStartX
-							dy := ev.Y - a.imgCropDragStartY
-							origDx := int(dx / scale)
-							origDy := int(dy / scale)
-
-							switch a.imgCropDragMode {
-							case 1: // 选区整体平移，绝对平滑连续跟踪
-								newX := a.imgCropInitX + origDx
-								newY := a.imgCropInitY + origDy
-								if newX < 0 {
-									newX = 0
-								}
-								if newY < 0 {
-									newY = 0
-								}
-								if newX+a.imgCropInitW > a.imgCropOrigW {
-									newX = a.imgCropOrigW - a.imgCropInitW
-								}
-								if newY+a.imgCropInitH > a.imgCropOrigH {
-									newY = a.imgCropOrigH - a.imgCropInitH
-								}
-								if newX < 0 {
-									newX = 0
-								}
-								if newY < 0 {
-									newY = 0
-								}
-								a.imgCropTempX = newX
-								a.imgCropTempY = newY
-								return true
-
-							case 2: // 右下角缩放手柄拖拽
-								newW := a.imgCropInitW + origDx
-								newH := a.imgCropInitH + origDy
-								if newW < 20 {
-									newW = 20
-								}
-								if newH < 20 {
-									newH = 20
-								}
-								if a.imgCropInitX+newW > a.imgCropOrigW {
-									newW = a.imgCropOrigW - a.imgCropInitX
-								}
-								if a.imgCropInitY+newH > a.imgCropOrigH {
-									newH = a.imgCropOrigH - a.imgCropInitY
-								}
-								a.imgCropTempW = newW
-								a.imgCropTempH = newH
-								return true
-
-							case 3: // 画布直接拖拽划定新选区矩形
-								startX := int(a.imgCropDragStartX / scale)
-								startY := int(a.imgCropDragStartY / scale)
-								curX := int(ev.X / scale)
-								curY := int(ev.Y / scale)
-
-								minX := min(startX, curX)
-								minY := min(startY, curY)
-								maxX := max(startX, curX)
-								maxY := max(startY, curY)
-
-								if minX < 0 {
-									minX = 0
-								}
-								if minY < 0 {
-									minY = 0
-								}
-								if maxX > a.imgCropOrigW {
-									maxX = a.imgCropOrigW
-								}
-								if maxY > a.imgCropOrigH {
-									maxY = a.imgCropOrigH
-								}
-
-								w := maxX - minX
-								h := maxY - minY
-								if w >= 10 && h >= 10 {
-									a.imgCropTempX = minX
-									a.imgCropTempY = minY
-									a.imgCropTempW = w
-									a.imgCropTempH = h
-								}
-								return true
-							}
-
-						case ui.InputPointerUp:
-							a.imgCropDragMode = 0
-							return true
-						}
-						return false
+									// 右下角拖动手柄 (Resize Handle)
+									ui.Box().
+										Style(s.Position(s.Absolute), s.Right(-4), s.Bottom(-4), s.Width(12), s.Height(12), s.Radius(3), s.Background(s.Hex("#ffffff")), s.BorderWidth(2), s.BorderColor(colAccent), s.Cursor(s.CursorResizeNWSE))
+								})
+						})
 					})
 
-					board.Children(func() {
-						// 原图底图
-						ui.Image(c, a.imgThumbs[0]).Size(dispW, dispH)
+				// 交互指引提示
+				ui.Row().Style(s.Justify(s.Center)).Children(func() {
+					ui.Text("选区内拖动可平移，拖拽右下角手柄可缩放，空白处拖拽可重新框选。").
+						Style(s.FontSize(11), s.TextColor(colTextMuted))
+				})
 
-						// 半透明暗色蒙层
-						ui.Box(c).Absolute().Fill().Background(ui.RGBA(0, 0, 0, 0.5))
+				// 3. 预设比例快捷按钮
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text("快捷预设:").Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(colTextMuted))
 
-						// 高亮选区框 (内含微调虚线与九宫格)
-						ui.Box(c).
-							Absolute().
-							Left(boxX).
-							Top(boxY).
-							Size(boxW, boxH).
-							Border(2, ui.Hex("#3b82f6")).
-							Background(ui.RGBA(59, 130, 246, 0.12)).
-							Cursor(ui.CursorGrab).
-							Children(func() {
-								// 九宫格参考线
-								ui.Box(c).Absolute().LeftPercent(33.3).Top(0).Bottom(0).Width(1).Background(ui.RGBA(255, 255, 255, 0.3))
-								ui.Box(c).Absolute().LeftPercent(66.6).Top(0).Bottom(0).Width(1).Background(ui.RGBA(255, 255, 255, 0.3))
-								ui.Box(c).Absolute().TopPercent(33.3).Left(0).Right(0).Height(1).Background(ui.RGBA(255, 255, 255, 0.3))
-								ui.Box(c).Absolute().TopPercent(66.6).Left(0).Right(0).Height(1).Background(ui.RGBA(255, 255, 255, 0.3))
+					// 1:1
+					ui.Button("1:1 正方").OnClick(func() {
+						side := min(a.imgCropOrigW, a.imgCropOrigH)
+						a.imgCropTempW = side
+						a.imgCropTempH = side
+						a.imgCropTempX = (a.imgCropOrigW - side) / 2
+						a.imgCropTempY = (a.imgCropOrigH - side) / 2
+						a.syncCropTempSignals()
+					})
+					// 4:3
+					ui.Button("4:3 标准").OnClick(func() {
+						w := a.imgCropOrigW
+						h := w * 3 / 4
+						if h > a.imgCropOrigH {
+							h = a.imgCropOrigH
+							w = h * 4 / 3
+						}
+						a.imgCropTempW = w
+						a.imgCropTempH = h
+						a.imgCropTempX = (a.imgCropOrigW - w) / 2
+						a.imgCropTempY = (a.imgCropOrigH - h) / 2
+						a.syncCropTempSignals()
+					})
+					// 16:9
+					ui.Button("16:9 宽屏").OnClick(func() {
+						w := a.imgCropOrigW
+						h := w * 9 / 16
+						if h > a.imgCropOrigH {
+							h = a.imgCropOrigH
+							w = h * 16 / 9
+						}
+						a.imgCropTempW = w
+						a.imgCropTempH = h
+						a.imgCropTempX = (a.imgCropOrigW - w) / 2
+						a.imgCropTempY = (a.imgCropOrigH - h) / 2
+						a.syncCropTempSignals()
+					})
+					// 80% 居中
+					ui.Button("居中 80%").OnClick(func() {
+						w := int(float64(a.imgCropOrigW) * 0.8)
+						h := int(float64(a.imgCropOrigH) * 0.8)
+						a.imgCropTempW = w
+						a.imgCropTempH = h
+						a.imgCropTempX = (a.imgCropOrigW - w) / 2
+						a.imgCropTempY = (a.imgCropOrigH - h) / 2
+						a.syncCropTempSignals()
+					})
+					// 100% 全图
+					ui.Button("全选 100%").OnClick(func() {
+						a.imgCropTempX = 0
+						a.imgCropTempY = 0
+						a.imgCropTempW = a.imgCropOrigW
+						a.imgCropTempH = a.imgCropOrigH
+						a.syncCropTempSignals()
+					})
+				})
 
-								// 右下角拖动手柄 (Resize Handle)
-								ui.Box(c).
-									Absolute().
-									Right(-4).
-									Bottom(-4).
-									Size(12, 12).
-									Radius(3).
-									Background(ui.Hex("#ffffff")).
-									Border(2, p.Accent).
-									Cursor(ui.CursorResizeNWSE)
+				// 4. 精细微调滑块 (起点与尺寸)
+				maxCropW := max(a.imgCropOrigW, 1)
+				minCropW := min(10, maxCropW)
+				maxCropH := max(a.imgCropOrigH, 1)
+				minCropH := min(10, maxCropH)
+
+				ui.Column().Style(s.Gap(8), s.Padding(4, 0)).Children(func() {
+					// X, Y
+					ui.Row().Style(s.Gap(16)).Children(func() {
+						ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+							ui.Row().Style(s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text("起点 X 偏移").Style(s.FontSize(11), s.TextColor(colTextMuted))
+								ui.Text(func() string {
+									return fmt.Sprintf("%d px", int(a.imgCropTempXSig.Get()))
+								}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colText))
 							})
+							ui.Slider(a.imgCropTempXSig, 0, float64(maxCropW)).OnChange(func() {
+								x := int(a.imgCropTempXSig.Peek())
+								maxX := max(a.imgCropOrigW-a.imgCropTempW, 0)
+								if x > maxX {
+									x = maxX
+								}
+								a.imgCropTempX = x
+								setIfChanged(a.imgCropTempXSig, float64(x))
+							})
+						})
+
+						ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+							ui.Row().Style(s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text("起点 Y 偏移").Style(s.FontSize(11), s.TextColor(colTextMuted))
+								ui.Text(func() string {
+									return fmt.Sprintf("%d px", int(a.imgCropTempYSig.Get()))
+								}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colText))
+							})
+							ui.Slider(a.imgCropTempYSig, 0, float64(maxCropH)).OnChange(func() {
+								y := int(a.imgCropTempYSig.Peek())
+								maxY := max(a.imgCropOrigH-a.imgCropTempH, 0)
+								if y > maxY {
+									y = maxY
+								}
+								a.imgCropTempY = y
+								setIfChanged(a.imgCropTempYSig, float64(y))
+							})
+						})
+					})
+
+					// Width, Height
+					ui.Row().Style(s.Gap(16)).Children(func() {
+						ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+							ui.Row().Style(s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text("选区宽度").Style(s.FontSize(11), s.TextColor(colTextMuted))
+								ui.Text(func() string {
+									return fmt.Sprintf("%d px", int(a.imgCropTempWSig.Get()))
+								}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colAccentText))
+							})
+							ui.Slider(a.imgCropTempWSig, float64(minCropW), float64(maxCropW)).OnChange(func() {
+								a.imgCropTempW = int(a.imgCropTempWSig.Peek())
+								if a.imgCropTempX+a.imgCropTempW > a.imgCropOrigW {
+									a.imgCropTempX = max(a.imgCropOrigW-a.imgCropTempW, 0)
+									setIfChanged(a.imgCropTempXSig, float64(a.imgCropTempX))
+								}
+							})
+						})
+
+						ui.Column().Style(s.Grow(1), s.Gap(4)).Children(func() {
+							ui.Row().Style(s.Justify(s.SpaceBetween)).Children(func() {
+								ui.Text("选区高度").Style(s.FontSize(11), s.TextColor(colTextMuted))
+								ui.Text(func() string {
+									return fmt.Sprintf("%d px", int(a.imgCropTempHSig.Get()))
+								}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colAccentText))
+							})
+							ui.Slider(a.imgCropTempHSig, float64(minCropH), float64(maxCropH)).OnChange(func() {
+								a.imgCropTempH = int(a.imgCropTempHSig.Peek())
+								if a.imgCropTempY+a.imgCropTempH > a.imgCropOrigH {
+									a.imgCropTempY = max(a.imgCropOrigH-a.imgCropTempH, 0)
+									setIfChanged(a.imgCropTempYSig, float64(a.imgCropTempY))
+								}
+							})
+						})
 					})
 				})
 
-			// 交互指引提示
-			ui.Row(c).Justify(ui.Center).Children(func() {
-				ui.Text(c, "选区内拖动可平移，拖拽右下角手柄可缩放，空白处拖拽可重新框选。").
-					FontSize(11).
-					TextColor(p.TextMuted)
-			})
+				// 5. Footer Actions
+				ui.Row().Style(s.Justify(s.SpaceBetween), s.Align(s.Center), s.Padding(4, 0, 0, 0)).Children(func() {
+					ui.Text(func() string {
+						return fmt.Sprintf("最终选区 %d × %d (起点 %d, %d)",
+							int(a.imgCropTempWSig.Get()), int(a.imgCropTempHSig.Get()),
+							int(a.imgCropTempXSig.Get()), int(a.imgCropTempYSig.Get()))
+					}).Style(s.FontSize(11), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colSuccess))
 
-			// 3. 预设比例快捷按钮
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "快捷预设:").FontSize(11).Bold().TextColor(p.TextMuted)
-
-				// 1:1
-				if ui.Button(c, "1:1 正方").Clicked() {
-					side := min(a.imgCropOrigW, a.imgCropOrigH)
-					a.imgCropTempW = side
-					a.imgCropTempH = side
-					a.imgCropTempX = (a.imgCropOrigW - side) / 2
-					a.imgCropTempY = (a.imgCropOrigH - side) / 2
-				}
-				// 4:3
-				if ui.Button(c, "4:3 标准").Clicked() {
-					w := a.imgCropOrigW
-					h := w * 3 / 4
-					if h > a.imgCropOrigH {
-						h = a.imgCropOrigH
-						w = h * 4 / 3
-					}
-					a.imgCropTempW = w
-					a.imgCropTempH = h
-					a.imgCropTempX = (a.imgCropOrigW - w) / 2
-					a.imgCropTempY = (a.imgCropOrigH - h) / 2
-				}
-				// 16:9
-				if ui.Button(c, "16:9 宽屏").Clicked() {
-					w := a.imgCropOrigW
-					h := w * 9 / 16
-					if h > a.imgCropOrigH {
-						h = a.imgCropOrigH
-						w = h * 16 / 9
-					}
-					a.imgCropTempW = w
-					a.imgCropTempH = h
-					a.imgCropTempX = (a.imgCropOrigW - w) / 2
-					a.imgCropTempY = (a.imgCropOrigH - h) / 2
-				}
-				// 80% 居中
-				if ui.Button(c, "居中 80%").Clicked() {
-					w := int(float64(a.imgCropOrigW) * 0.8)
-					h := int(float64(a.imgCropOrigH) * 0.8)
-					a.imgCropTempW = w
-					a.imgCropTempH = h
-					a.imgCropTempX = (a.imgCropOrigW - w) / 2
-					a.imgCropTempY = (a.imgCropOrigH - h) / 2
-				}
-				// 100% 全图
-				if ui.Button(c, "全选 100%").Clicked() {
-					a.imgCropTempX = 0
-					a.imgCropTempY = 0
-					a.imgCropTempW = a.imgCropOrigW
-					a.imgCropTempH = a.imgCropOrigH
-				}
-			})
-
-			// 4. 精细微调滑块 (起点与尺寸)
-			ui.Column(c).Gap(8).Padding(4, 0).Children(func() {
-				// X, Y
-				ui.Row(c).Gap(16).Children(func() {
-					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
-							ui.Text(c, "起点 X 偏移").FontSize(11).TextColor(p.TextMuted)
-							ui.Textf(c, "%d px", a.imgCropTempX).FontSize(11).Bold().Font("monospace").TextColor(p.Text)
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Button("取消").OnClick(func() {
+							a.imgCropModalOpen = false
+							setIfChanged(a.imgCropModalOpenSig, false)
 						})
-						xSlider := float64(a.imgCropTempX)
-						maxX := float64(max(a.imgCropOrigW-a.imgCropTempW, 0))
-						if ui.Slider(c, &xSlider, 0, maxX).Changed() {
-							a.imgCropTempX = int(xSlider)
-						}
-					})
-
-					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
-							ui.Text(c, "起点 Y 偏移").FontSize(11).TextColor(p.TextMuted)
-							ui.Textf(c, "%d px", a.imgCropTempY).FontSize(11).Bold().Font("monospace").TextColor(p.Text)
+						ui.PrimaryButton("确定应用裁剪").OnClick(func() {
+							a.imgOpts.CropX = a.imgCropTempX
+							a.imgOpts.CropY = a.imgCropTempY
+							a.imgOpts.CropWidth = a.imgCropTempW
+							a.imgOpts.CropHeight = a.imgCropTempH
+							a.imgCropModalOpen = false
+							a.syncSignals()
+							bumpSig(a.imgStateSig)
+							ui.Current().Toast(fmt.Sprintf("已设置裁剪选区: %d × %d", a.imgOpts.CropWidth, a.imgOpts.CropHeight))
 						})
-						ySlider := float64(a.imgCropTempY)
-						maxY := float64(max(a.imgCropOrigH-a.imgCropTempH, 0))
-						if ui.Slider(c, &ySlider, 0, maxY).Changed() {
-							a.imgCropTempY = int(ySlider)
-						}
 					})
-				})
-
-				// Width, Height
-				ui.Row(c).Gap(16).Children(func() {
-					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
-							ui.Text(c, "选区宽度").FontSize(11).TextColor(p.TextMuted)
-							ui.Textf(c, "%d px", a.imgCropTempW).FontSize(11).Bold().Font("monospace").TextColor(p.AccentText)
-						})
-						wSlider := float64(a.imgCropTempW)
-						maxCropW := max(a.imgCropOrigW, 1)
-						minCropW := min(10, maxCropW)
-						if ui.Slider(c, &wSlider, float64(minCropW), float64(maxCropW)).Changed() {
-							a.imgCropTempW = int(wSlider)
-							if a.imgCropTempX+a.imgCropTempW > a.imgCropOrigW {
-								a.imgCropTempX = a.imgCropOrigW - a.imgCropTempW
-							}
-						}
-					})
-
-					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
-							ui.Text(c, "选区高度").FontSize(11).TextColor(p.TextMuted)
-							ui.Textf(c, "%d px", a.imgCropTempH).FontSize(11).Bold().Font("monospace").TextColor(p.AccentText)
-						})
-						hSlider := float64(a.imgCropTempH)
-						maxCropH := max(a.imgCropOrigH, 1)
-						minCropH := min(10, maxCropH)
-						if ui.Slider(c, &hSlider, float64(minCropH), float64(maxCropH)).Changed() {
-							a.imgCropTempH = int(hSlider)
-							if a.imgCropTempY+a.imgCropTempH > a.imgCropOrigH {
-								a.imgCropTempY = a.imgCropOrigH - a.imgCropTempH
-							}
-						}
-					})
-				})
-			})
-
-			// 5. Footer Actions
-			ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(4, 0, 0).Children(func() {
-				ui.Textf(c, "最终选区 %d × %d (起点 %d, %d)", a.imgCropTempW, a.imgCropTempH, a.imgCropTempX, a.imgCropTempY).
-					FontSize(11).
-					Bold().
-					Font("monospace").
-					TextColor(p.Success)
-
-				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, "取消").Clicked() {
-						a.imgCropModalOpen = false
-					}
-					applyBtn := ui.PrimaryButton(c, "确定应用裁剪")
-					if applyBtn.Clicked() {
-						a.imgOpts.CropX = a.imgCropTempX
-						a.imgOpts.CropY = a.imgCropTempY
-						a.imgOpts.CropWidth = a.imgCropTempW
-						a.imgOpts.CropHeight = a.imgCropTempH
-						a.imgCropModalOpen = false
-						c.Toast(fmt.Sprintf("已设置裁剪选区: %d × %d", a.imgOpts.CropWidth, a.imgOpts.CropHeight))
-					}
 				})
 			})
 		})

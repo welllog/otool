@@ -53,7 +53,7 @@ func TestAppViewRender(t *testing.T) {
 	// Switch across all pages and verify each renders cleanly without panics
 	pages := []int{PageText, PageFile, PageConversion, PageImage, PageQRCode, PageDedup}
 	for _, page := range pages {
-		app.currentPage = page
+		app.setCurrentPage(page)
 		tt.Frame()
 	}
 }
@@ -83,8 +83,9 @@ func TestAppThemeModesRender(t *testing.T) {
 
 	for _, tc := range modes {
 		app.themeMode = tc.mode
+		app.syncSignals()
 		for _, page := range pages {
-			app.currentPage = page
+			app.setCurrentPage(page)
 			tt.Frame()
 			if app.isDark != tc.wantDark {
 				t.Fatalf("mode %v page %d: got isDark=%v, want %v", tc.mode, page, app.isDark, tc.wantDark)
@@ -102,16 +103,21 @@ func TestAppThemeModesRender(t *testing.T) {
 	app.currentPage = PageFile
 	app.filePath = "/tmp/sample.bin"
 	app.fileConfirmModal = true
+	app.syncSignals()
 	tt.Frame()
 	app.fileConfirmModal = false
+	app.syncSignals()
 
 	app.currentPage = PageImage
 	app.imgTab = 1
 	app.folderSrcPath = "/tmp/photos"
 	app.folderReplaceOrig = true
 	app.folderConfirmModal = true
+	app.syncSignals()
+	bumpSig(app.imgStateSig)
 	tt.Frame()
 	app.folderConfirmModal = false
+	app.syncSignals()
 
 	app.currentPage = PageDedup
 	app.dedupGroups = []*dedup.DuplicateGroup{
@@ -127,11 +133,17 @@ func TestAppThemeModesRender(t *testing.T) {
 		},
 	}
 	app.dedupShowConfirmModal = true
+	app.syncSignals()
+	bumpSig(app.dedupStateSig)
+	bumpSig(app.dedupGroupsSig)
 	tt.Frame()
 	app.dedupShowConfirmModal = false
 	app.dedupShowCacheClearModal = true
+	app.syncSignals()
+	bumpSig(app.dedupStateSig)
 	tt.Frame()
 	app.dedupShowCacheClearModal = false
+	app.syncSignals()
 }
 
 func TestAppThemeModePersistence(t *testing.T) {
@@ -143,8 +155,8 @@ func TestAppThemeModePersistence(t *testing.T) {
 		t.Fatalf("expected default ThemeModeSystem, got %v", app1.themeMode)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		app1.setThemeMode(c, ThemeModeDark)
+	tt := ui.NewTester(func() {
+		app1.setThemeMode(ThemeModeDark)
 	}, 400, 300)
 	tt.Frame()
 
@@ -159,8 +171,8 @@ func TestAppThemeModePersistence(t *testing.T) {
 	}
 
 	// Switch to Light and verify persistence
-	tt2 := ui.NewTester(func(c *ui.Context) {
-		app2.setThemeMode(c, ThemeModeLight)
+	tt2 := ui.NewTester(func() {
+		app2.setThemeMode(ThemeModeLight)
 	}, 400, 300)
 	tt2.Frame()
 
@@ -176,8 +188,8 @@ func TestAppTextOperations(t *testing.T) {
 	app.textOpt = "base64Enc"
 
 	// Trigger text execution within context
-	tt := ui.NewTester(func(c *ui.Context) {
-		app.executeTextTransform(c)
+	tt := ui.NewTester(func() {
+		app.executeTextTransform()
 	}, 400, 300)
 	_ = tt
 
@@ -187,8 +199,8 @@ func TestAppTextOperations(t *testing.T) {
 
 	// Test MD5
 	app.textOpt = "md5"
-	tt = ui.NewTester(func(c *ui.Context) {
-		app.executeTextTransform(c)
+	tt = ui.NewTester(func() {
+		app.executeTextTransform()
 	}, 400, 300)
 	_ = tt
 
@@ -198,8 +210,8 @@ func TestAppTextOperations(t *testing.T) {
 
 	// Test UPPER
 	app.textOpt = "upper"
-	tt = ui.NewTester(func(c *ui.Context) {
-		app.executeTextTransform(c)
+	tt = ui.NewTester(func() {
+		app.executeTextTransform()
 	}, 400, 300)
 	_ = tt
 
@@ -211,8 +223,8 @@ func TestAppTextOperations(t *testing.T) {
 	app.textIn = "Secret Message"
 	app.textOpt = "opensslAesEnc"
 	app.textSecretKey = "Passw0rd123!"
-	tt = ui.NewTester(func(c *ui.Context) {
-		app.executeTextTransform(c)
+	tt = ui.NewTester(func() {
+		app.executeTextTransform()
 	}, 400, 300)
 	_ = tt
 
@@ -223,8 +235,8 @@ func TestAppTextOperations(t *testing.T) {
 
 	app.textIn = cipher
 	app.textOpt = "opensslAesDec"
-	tt = ui.NewTester(func(c *ui.Context) {
-		app.executeTextTransform(c)
+	tt = ui.NewTester(func() {
+		app.executeTextTransform()
 	}, 400, 300)
 	_ = tt
 
@@ -238,6 +250,7 @@ func TestAppConversionReaction(t *testing.T) {
 	app.convInText = "15"
 	app.convInBase = 10
 	app.convOutBase = 16
+	app.syncSignals()
 
 	tt := ui.NewTester(app.viewConversion, 600, 400)
 	_ = tt
@@ -252,6 +265,7 @@ func TestAppConversionReaction(t *testing.T) {
 	// Test invalid input
 	app.convInText = "G"
 	app.convInBase = 10
+	app.syncSignals()
 	tt.Frame()
 
 	if !app.convHasError {
@@ -271,8 +285,8 @@ func TestAppQROperations(t *testing.T) {
 	app.qrFormat = "png"
 
 	// 1. Test basic triggerQrEncode with Dots
-	tt := ui.NewTester(func(c *ui.Context) {
-		app.triggerQrEncode(c)
+	tt := ui.NewTester(func() {
+		app.triggerQrEncode()
 	}, 400, 300)
 	_ = tt
 
@@ -302,8 +316,8 @@ func TestAppQROperations(t *testing.T) {
 	// 2. Test SVG Format Generation
 	app.qrFormat = "svg"
 	app.qrStyle = 2 // Rounded
-	tt = ui.NewTester(func(c *ui.Context) {
-		app.triggerQrEncode(c)
+	tt = ui.NewTester(func() {
+		app.triggerQrEncode()
 	}, 400, 300)
 	_ = tt
 
@@ -350,8 +364,8 @@ func TestAppQROperations(t *testing.T) {
 
 	app.qrFormat = "png"
 	app.qrRecover = 0 // Should be forced to H(3)
-	tt = ui.NewTester(func(c *ui.Context) {
-		app.triggerQrEncode(c)
+	tt = ui.NewTester(func() {
+		app.triggerQrEncode()
 	}, 400, 300)
 	_ = tt
 
@@ -374,8 +388,8 @@ func TestAppQROperations(t *testing.T) {
 	app.qrFgColor = "#1e40af"
 	app.qrLogoPath = "" // Remove logo
 	app.qrStyle = 0     // Square
-	tt = ui.NewTester(func(c *ui.Context) {
-		app.triggerQrEncode(c)
+	tt = ui.NewTester(func() {
+		app.triggerQrEncode()
 	}, 400, 300)
 	_ = tt
 
@@ -397,10 +411,12 @@ func TestAppQROperations(t *testing.T) {
 	// 5. Test View Render in QR Code page
 	app.currentPage = PageQRCode
 	app.qrTab = 0 // Decode tab
+	app.syncSignals()
 	viewTester := ui.NewTester(app.View, 1080, 760)
 	viewTester.Frame()
 
 	app.qrTab = 1 // Encode tab
+	app.syncSignals()
 	viewTester.Frame()
 }
 
@@ -423,8 +439,8 @@ func TestAppImageCropModal(t *testing.T) {
 	dummyImg := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 10, 10)))
 	app.imgThumbs = []*ui.Bitmap{dummyImg}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		app.openCropModal(c)
+	tt := ui.NewTester(func() {
+		app.openCropModal()
 	}, 600, 400)
 	_ = tt
 
@@ -451,8 +467,8 @@ func TestAppImageCropModal(t *testing.T) {
 	app.imgCropTempH = 300
 	app.resetCropSelection()
 
-	tt = ui.NewTester(func(c *ui.Context) {
-		app.openCropModal(c)
+	tt = ui.NewTester(func() {
+		app.openCropModal()
 	}, 600, 400)
 	_ = tt
 	if app.imgCropTempX != 0 || app.imgCropTempY != 0 || app.imgCropTempW != 1000 || app.imgCropTempH != 800 {
@@ -509,14 +525,15 @@ func TestAppImageFolderBatch(t *testing.T) {
 	app.folderKeepTree = true
 	app.folderSkipSame = true
 	app.imgOpts.Encoder = "webp"
+	app.syncSignals()
 
 	// 1. Verify rendering folder tab
 	tt := ui.NewTester(app.View, 1080, 760)
 	tt.Frame()
 
 	// 2. Trigger batch transform
-	ttTrigger := ui.NewTester(func(c *ui.Context) {
-		app.startFolderBatchTransform(c)
+	ttTrigger := ui.NewTester(func() {
+		app.startFolderBatchTransform()
 	}, 400, 300)
 	_ = ttTrigger
 
@@ -553,6 +570,8 @@ func TestAppImageFolderBatch(t *testing.T) {
 	// 3. Test confirm modal for replaceOriginal
 	app.folderReplaceOrig = true
 	app.folderConfirmModal = true
+	app.syncSignals()
+	bumpSig(app.imgStateSig)
 	tt.Frame() // Render with modal open
 	if !app.folderConfirmModal {
 		t.Fatal("Expected folderConfirmModal to be true")
@@ -571,6 +590,7 @@ func TestAppDedupEmptyProfilesFallback(t *testing.T) {
 
 	app := NewApp()
 	app.currentPage = PageDedup
+	app.syncSignals()
 	tt := ui.NewTester(app.View, 1080, 760)
 	tt.Frame()
 
@@ -803,6 +823,7 @@ func TestDedupWebdavPasswordSaveError(t *testing.T) {
 func TestAppDedupOperations(t *testing.T) {
 	app := NewApp()
 	app.currentPage = PageDedup
+	app.syncSignals()
 	tt := ui.NewTester(app.View, 1080, 760)
 
 	// 1. Initial Frame render
@@ -843,9 +864,13 @@ func TestAppDedupOperations(t *testing.T) {
 
 	// 5. Render frame with groups and modal
 	app.dedupShowConfigModal = true
+	app.syncSignals()
+	bumpSig(app.dedupStateSig)
 	tt.Frame()
 	app.dedupShowConfigModal = false
 	app.dedupShowConfirmModal = true
+	app.syncSignals()
+	bumpSig(app.dedupStateSig)
 	tt.Frame()
 	app.dedupShowConfirmModal = false
 	app.dedupCacheStatsLoaded = true
@@ -853,6 +878,8 @@ func TestAppDedupOperations(t *testing.T) {
 	app.dedupCacheStatsCount = 2
 	app.dedupCacheStatsFpCount = 2
 	app.dedupShowCacheClearModal = true
+	app.syncSignals()
+	bumpSig(app.dedupStateSig)
 	tt.Frame()
 }
 
@@ -910,6 +937,7 @@ func TestAppDedupBrokenProfileConfigIsNotOverwritten(t *testing.T) {
 
 	app := NewApp()
 	app.currentPage = PageDedup
+	app.syncSignals()
 	tt := ui.NewTester(app.View, 1080, 760)
 	tt.Frame()
 

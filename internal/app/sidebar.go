@@ -1,6 +1,7 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,156 +32,176 @@ var themeOptions = []struct {
 	{Mode: ThemeModeDark, Label: "暗黑", Icon: IconMoon},
 }
 
-func (a *App) sidebar(c *ui.Context) {
-	p := a.palette(c)
-
-	ui.Column(c).
-		Width(208).
-		Shrink(0).
-		Background(p.Sidebar).
-		BorderWidth(0, 1, 0, 0).
-		BorderColor(p.Border).
-		Padding(16, 12).
-		Justify(ui.SpaceBetween).
+func (a *App) sidebar() {
+	ui.Column().
+		Style(
+			s.Width(208),
+			s.NoShrink(true),
+			s.Background(colSidebar),
+			s.BorderColor(colBorder),
+			s.Padding(16, 12),
+			s.Justify(s.SpaceBetween),
+			s.BorderWidth(0, 1, 0, 0),
+		).
 		Children(func() {
 			// Top: Brand & Module Navigation
-			ui.Column(c).Gap(20).Children(func() {
+			ui.Column().Style(s.Gap(20)).Children(func() {
 				// Brand Header
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(4, 6).Children(func() {
-					ui.Box(c).
-						Size(28, 28).
-						Radius(6).
-						Background(p.Accent).
-						Center().
+				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Padding(4, 6)).Children(func() {
+					ui.Box().
+						Style(s.Width(28), s.Height(28), s.Radius(6), s.Background(colAccent), s.Align(s.Center), s.Justify(s.Center)).
 						Children(func() {
-							ui.Icon(c, IconLogo).Size(15, 15).TextColor(p.OnAccent)
+							ui.Icon(IconLogo).Style(s.Width(15), s.Height(15), s.TextColor(colOnAccent))
 						})
 
-					ui.Column(c).Gap(1).Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "OTOOL").FontSize(14).Bold().Font("monospace").TextColor(p.Text)
-							ui.Text(c, appVersion).FontSize(10).Font("monospace").TextColor(p.TextMuted)
+					ui.Column().Style(s.Gap(1)).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Text("OTOOL").Style(s.FontSize(14), s.FontWeight(s.Bold), s.Font("monospace"), s.TextColor(colText))
+							ui.Text(appVersion).Style(s.FontSize(10), s.Font("monospace"), s.TextColor(colTextMuted))
 						})
-						ui.Text(c, "工程工具箱").FontSize(10).TextColor(p.TextMuted)
+						ui.Text("工程工具箱").Style(s.FontSize(10), s.TextColor(colTextMuted))
 					})
 				})
 
 				// Menu Items
-				ui.Column(c).Gap(3).Children(func() {
-					ui.Text(c, "功能模块").
-						FontSize(10).
-						Bold().
-						TextColor(p.TextMuted).
-						Padding(2, 8, 6, 8)
+				ui.Column().Style(s.Gap(3)).Children(func() {
+					ui.Text("功能模块").
+						Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(colTextMuted), s.Padding(2, 8, 6, 8))
 
 					for _, item := range navItems {
 						it := item
-						active := a.currentPage == it.ID
+						isActive := func() bool { return a.pageSig.Get() == it.ID }
 
-						btn := ui.ButtonBase(c).
-							Padding(8, 10).
-							Radius(6).
-							Gap(9).
-							AlignItems(ui.Center).
-							Justify(ui.Start).
-							Cursor(ui.CursorPointer)
+						btn := ui.ButtonBase().
+							Style(
+								s.Padding(8, 10),
+								s.Radius(6),
+								s.Gap(9),
+								s.Align(s.Center),
+								s.Justify(s.Start),
+								s.Cursor(s.CursorPointer),
+								s.BorderWidth(1),
+								s.Dynamic(func() s.Attr {
+									p := pal()
+									if isActive() {
+										return s.Of(s.Background(p.AccentSoft), s.BorderColor(p.AccentBorder))
+									}
+									return s.Of(
+										s.BorderColor(s.Transparent),
+										s.Hover(s.Background(p.SurfaceHover), s.BorderColor(s.Transparent)),
+									)
+								}),
+							)
 
-						switch {
-						case active:
-							btn.Background(p.AccentSoft).Border(1, p.AccentBorder)
-						case btn.Hovered():
-							btn.Background(p.SurfaceHover).Border(1, ui.Transparent)
-						default:
-							btn.Border(1, ui.Transparent)
-						}
-
-						if btn.Clicked() {
-							a.currentPage = it.ID
-						}
+						btn.OnClick(func() {
+							a.setCurrentPage(it.ID)
+						})
 
 						btn.Children(func() {
-							barColor := ui.Transparent
-							iconColor := p.TextMuted
-							textColor := p.TextSecondary
-							if active {
-								barColor = p.Accent
-								iconColor = p.Accent
-								textColor = p.AccentText
-							}
-							ui.Box(c).Size(2, 14).Radius(1).Background(barColor)
-							ui.Icon(c, it.Icon).Size(15, 15).TextColor(iconColor)
-							ui.Text(c, it.Title).FontSize(12).Bold().TextColor(textColor)
+							ui.Box().Style(
+								s.Width(2),
+								s.Height(14),
+								s.Radius(1),
+								s.Background(func() s.Color {
+									if isActive() {
+										return pal().Accent
+									}
+									return s.Transparent
+								}),
+							)
+							ui.Icon(it.Icon).Style(
+								s.Width(15),
+								s.Height(15),
+								s.TextColor(func() s.Color {
+									p := pal()
+									if isActive() {
+										return p.Accent
+									}
+									return p.TextMuted
+								}),
+							)
+							ui.Text(it.Title).Style(
+								s.FontSize(12),
+								s.FontWeight(s.Bold),
+								s.TextColor(func() s.Color {
+									p := pal()
+									if isActive() {
+										return p.AccentText
+									}
+									return p.TextSecondary
+								}),
+							)
 						})
 					}
 				})
 			})
 
 			// Bottom: Appearance Switcher & Runtime Info
-			ui.Column(c).Gap(10).Children(func() {
+			ui.Column().Style(s.Gap(10)).Children(func() {
 				// Theme Switcher (System / Light / Dark)
-				ui.Column(c).
-					Gap(6).
-					Padding(10, 0, 0, 0).
-					BorderWidth(1, 0, 0, 0).
-					BorderColor(p.Divider).
+				ui.Column().
+					Style(s.Gap(6), s.Padding(10, 0, 0, 0), s.BorderColor(colDivider), s.BorderWidth(1, 0, 0, 0)).
 					Children(func() {
-						ui.Text(c, "界面外观").FontSize(10).Bold().TextColor(p.TextMuted).Padding(0, 4)
+						ui.Text("界面外观").Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(colTextMuted), s.Padding(0, 4))
 
-						ui.Row(c).
-							Padding(3).
-							Radius(7).
-							Background(p.Panel).
-							Border(1, p.Border).
-							Gap(2).
+						ui.Row().
+							Style(s.Padding(3), s.Radius(7), s.Background(colPanel), s.BorderWidth(1), s.BorderColor(colBorder), s.Gap(2)).
 							Children(func() {
 								for _, opt := range themeOptions {
 									o := opt
-									selected := a.themeMode == o.Mode
+									isSelected := func() bool { return a.themeModeSig.Get() == o.Mode }
 
-									seg := ui.ButtonBase(c).
-										Grow(1).
-										Basis(0).
-										Padding(5, 4).
-										Radius(5).
-										Gap(4).
-										AlignItems(ui.Center).
-										Justify(ui.Center).
-										Cursor(ui.CursorPointer)
+									seg := ui.ButtonBase().
+										Style(
+											s.Grow(1),
+											s.Basis(0),
+											s.Padding(5, 4),
+											s.Radius(5),
+											s.Gap(4),
+											s.Align(s.Center),
+											s.Justify(s.Center),
+											s.Cursor(s.CursorPointer),
+											s.BorderWidth(1),
+											s.Dynamic(func() s.Attr {
+												p := pal()
+												if isSelected() {
+													return s.Of(s.Background(p.AccentSoft), s.BorderColor(p.AccentBorder))
+												}
+												return s.Of(
+													s.BorderColor(s.Transparent),
+													s.Hover(s.Background(p.SurfaceHover), s.BorderColor(s.Transparent)),
+												)
+											}),
+										)
 
-									switch {
-									case selected:
-										seg.Background(p.AccentSoft).Border(1, p.AccentBorder)
-									case seg.Hovered():
-										seg.Background(p.SurfaceHover).Border(1, ui.Transparent)
-									default:
-										seg.Border(1, ui.Transparent)
-									}
-
-									if seg.Clicked() {
-										a.setThemeMode(c, o.Mode)
-									}
+									seg.OnClick(func() {
+										a.setThemeMode(o.Mode)
+									})
 
 									seg.Children(func() {
-										fg := p.TextMuted
-										if selected {
-											fg = p.AccentText
+										fg := func() s.Color {
+											p := pal()
+											if isSelected() {
+												return p.AccentText
+											}
+											return p.TextMuted
 										}
-										ui.Icon(c, o.Icon).Size(11, 11).TextColor(fg)
-										ui.Text(c, o.Label).FontSize(10).Bold().TextColor(fg)
+										ui.Icon(o.Icon).Style(s.Width(11), s.Height(11), s.TextColor(fg))
+										ui.Text(o.Label).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(fg))
 									})
 								}
 							})
 					})
 
 				// Subtle Technical Footer
-				fp := a.palette(c)
-				ui.Column(c).Gap(2).Padding(2, 4).Children(func() {
-					modeLabel := "LIGHT"
-					if a.isDark {
-						modeLabel = "DARK"
-					}
-					ui.Text(c, appVersion+" · "+modeLabel).FontSize(10).Font("monospace").TextColor(fp.TextMuted)
-					ui.Text(c, "Pure Go · Native GPU").FontSize(10).Font("monospace").TextColor(fp.TextMuted)
+				ui.Column().Style(s.Gap(2), s.Padding(2, 4)).Children(func() {
+					ui.Text(func() string {
+						if a.isDarkSig.Get() {
+							return appVersion + " · DARK"
+						}
+						return appVersion + " · LIGHT"
+					}).Style(s.FontSize(10), s.Font("monospace"), s.TextColor(colTextMuted))
+					ui.Text("Pure Go · Native GPU").Style(s.FontSize(10), s.Font("monospace"), s.TextColor(colTextMuted))
 				})
 			})
 		})

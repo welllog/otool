@@ -6,6 +6,7 @@ import (
 	"github.com/welllog/otool/internal/storage"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -68,122 +69,122 @@ type AppPalette struct {
 	Dark bool
 
 	// Layered neutral surfaces (differentiated by subtle grayscale steps + 1px borders)
-	Canvas       ui.Color // Main workspace background
-	Sidebar      ui.Color // Left navigation rail
-	Panel        ui.Color // Primary content cards / modals
-	SubPanel     ui.Color // Nested wells, drop zones, unselected chips
-	SurfaceHover ui.Color // Subtle hover elevation
+	Canvas       style.Color // Main workspace background
+	Sidebar      style.Color // Left navigation rail
+	Panel        style.Color // Primary content cards / modals
+	SubPanel     style.Color // Nested wells, drop zones, unselected chips
+	SurfaceHover style.Color // Subtle hover elevation
 
 	// Hairline structural borders
-	Border       ui.Color
-	BorderStrong ui.Color
-	Divider      ui.Color
+	Border       style.Color
+	BorderStrong style.Color
+	Divider      style.Color
 
 	// Text hierarchy
-	Text          ui.Color
-	TextSecondary ui.Color
-	TextMuted     ui.Color
+	Text          style.Color
+	TextSecondary style.Color
+	TextMuted     style.Color
 
 	// Single restrained calm-blue accent
-	Accent       ui.Color
-	AccentHover  ui.Color
-	AccentSoft   ui.Color
-	AccentBorder ui.Color
-	AccentText   ui.Color
-	OnAccent     ui.Color
+	Accent       style.Color
+	AccentHover  style.Color
+	AccentSoft   style.Color
+	AccentBorder style.Color
+	AccentText   style.Color
+	OnAccent     style.Color
 
 	// Semantic status tokens (used strictly for outcomes, warnings, and destructive actions)
-	Success       ui.Color
-	SuccessSoft   ui.Color
-	SuccessBorder ui.Color
+	Success       style.Color
+	SuccessSoft   style.Color
+	SuccessBorder style.Color
 
-	Warning       ui.Color
-	WarningSoft   ui.Color
-	WarningBorder ui.Color
+	Warning       style.Color
+	WarningSoft   style.Color
+	WarningBorder style.Color
 
-	Danger       ui.Color
-	DangerHover  ui.Color
-	DangerSoft   ui.Color
-	DangerBorder ui.Color
-	OnDanger     ui.Color
+	Danger       style.Color
+	DangerHover  style.Color
+	DangerSoft   style.Color
+	DangerBorder style.Color
+	OnDanger     style.Color
 }
 
 var lightPalette = AppPalette{
 	Dark: false,
 
-	Canvas:       ui.Hex("#f5f7fa"),
-	Sidebar:      ui.Hex("#edf0f5"),
-	Panel:        ui.Hex("#ffffff"),
-	SubPanel:     ui.Hex("#f7f9fc"),
-	SurfaceHover: ui.Hex("#e7ecf4"),
+	Canvas:       style.Hex("#f5f7fa"),
+	Sidebar:      style.Hex("#edf0f5"),
+	Panel:        style.Hex("#ffffff"),
+	SubPanel:     style.Hex("#f7f9fc"),
+	SurfaceHover: style.Hex("#e7ecf4"),
 
-	Border:       ui.Hex("#dfe4ec"),
-	BorderStrong: ui.Hex("#c6d0df"),
-	Divider:      ui.Hex("#e7ebf2"),
+	Border:       style.Hex("#dfe4ec"),
+	BorderStrong: style.Hex("#c6d0df"),
+	Divider:      style.Hex("#e7ebf2"),
 
-	Text:          ui.Hex("#141923"),
-	TextSecondary: ui.Hex("#475467"),
-	TextMuted:     ui.Hex("#667085"),
+	Text:          style.Hex("#141923"),
+	TextSecondary: style.Hex("#475467"),
+	TextMuted:     style.Hex("#667085"),
 
-	Accent:       ui.Hex("#2563eb"),
-	AccentHover:  ui.Hex("#1d4ed8"),
-	AccentSoft:   ui.Hex("#e8f0fe"),
-	AccentBorder: ui.Hex("#b8d0fb"),
-	AccentText:   ui.Hex("#1d4ed8"),
-	OnAccent:     ui.Hex("#ffffff"),
+	Accent:       style.Hex("#2563eb"),
+	AccentHover:  style.Hex("#1d4ed8"),
+	AccentSoft:   style.Hex("#e8f0fe"),
+	AccentBorder: style.Hex("#b8d0fb"),
+	AccentText:   style.Hex("#1d4ed8"),
+	OnAccent:     style.Hex("#ffffff"),
 
-	Success:       ui.Hex("#15803d"),
-	SuccessSoft:   ui.Hex("#ebf7ef"),
-	SuccessBorder: ui.Hex("#b7e2c7"),
+	Success:       style.Hex("#15803d"),
+	SuccessSoft:   style.Hex("#ebf7ef"),
+	SuccessBorder: style.Hex("#b7e2c7"),
 
-	Warning:       ui.Hex("#b45309"),
-	WarningSoft:   ui.Hex("#fef6e7"),
-	WarningBorder: ui.Hex("#f3d59b"),
+	Warning:       style.Hex("#b45309"),
+	WarningSoft:   style.Hex("#fef6e7"),
+	WarningBorder: style.Hex("#f3d59b"),
 
-	Danger:       ui.Hex("#c53030"),
-	DangerHover:  ui.Hex("#a62424"),
-	DangerSoft:   ui.Hex("#fdf0f0"),
-	DangerBorder: ui.Hex("#f1c2c2"),
-	OnDanger:     ui.Hex("#ffffff"),
+	Danger:       style.Hex("#c53030"),
+	DangerHover:  style.Hex("#a62424"),
+	DangerSoft:   style.Hex("#fdf0f0"),
+	DangerBorder: style.Hex("#f1c2c2"),
+	OnDanger:     style.Hex("#ffffff"),
 }
 
 var darkPalette = AppPalette{
 	Dark: true,
 
-	Canvas:       ui.Hex("#111419"),
-	Sidebar:      ui.Hex("#0d1015"),
-	Panel:        ui.Hex("#171b22"),
-	SubPanel:     ui.Hex("#1d222b"),
-	SurfaceHover: ui.Hex("#242b36"),
+	Canvas:       style.Hex("#111419"),
+	Sidebar:      style.Hex("#0d1015"),
+	Panel:        style.Hex("#171b22"),
+	SubPanel:     style.Hex("#1d222b"),
+	SurfaceHover: style.Hex("#242b36"),
 
-	Border:       ui.Hex("#272f3d"),
-	BorderStrong: ui.Hex("#394458"),
-	Divider:      ui.Hex("#212733"),
+	Border:       style.Hex("#272f3d"),
+	BorderStrong: style.Hex("#394458"),
+	Divider:      style.Hex("#212733"),
 
-	Text:          ui.Hex("#e6eaf2"),
-	TextSecondary: ui.Hex("#a7b2c4"),
-	TextMuted:     ui.Hex("#7d899e"),
+	Text:          style.Hex("#e6eaf2"),
+	TextSecondary: style.Hex("#a7b2c4"),
+	TextMuted:     style.Hex("#7d899e"),
 
-	Accent:       ui.Hex("#3b82f6"),
-	AccentHover:  ui.Hex("#60a5fa"),
-	AccentSoft:   ui.Hex("#16243b"),
-	AccentBorder: ui.Hex("#294775"),
-	AccentText:   ui.Hex("#7db4ff"),
-	OnAccent:     ui.Hex("#ffffff"),
+	Accent:       style.Hex("#3b82f6"),
+	AccentHover:  style.Hex("#60a5fa"),
+	AccentSoft:   style.Hex("#16243b"),
+	AccentBorder: style.Hex("#294775"),
+	AccentText:   style.Hex("#7db4ff"),
+	OnAccent:     style.Hex("#ffffff"),
 
-	Success:       ui.Hex("#4ade80"),
-	SuccessSoft:   ui.Hex("#13281d"),
-	SuccessBorder: ui.Hex("#1f4a33"),
+	Success:       style.Hex("#4ade80"),
+	SuccessSoft:   style.Hex("#13281d"),
+	SuccessBorder: style.Hex("#1f4a33"),
 
-	Warning:       ui.Hex("#f59e0b"),
-	WarningSoft:   ui.Hex("#2c2212"),
-	WarningBorder: ui.Hex("#543d19"),
+	Warning:       style.Hex("#f59e0b"),
+	WarningSoft:   style.Hex("#2c2212"),
+	WarningBorder: style.Hex("#543d19"),
 
-	Danger:       ui.Hex("#ef5350"),
-	DangerHover:  ui.Hex("#dc2626"),
-	DangerSoft:   ui.Hex("#2c1719"),
-	DangerBorder: ui.Hex("#5c282d"),
-	OnDanger:     ui.Hex("#ffffff"),
+	Danger:       style.Hex("#ef5350"),
+	DangerHover:  style.Hex("#dc2626"),
+	DangerSoft:   style.Hex("#2c1719"),
+	DangerBorder: style.Hex("#5c282d"),
+	OnDanger:     style.Hex("#ffffff"),
 }
 
 func paletteFor(dark bool) AppPalette {
@@ -192,6 +193,48 @@ func paletteFor(dark bool) AppPalette {
 	}
 	return lightPalette
 }
+
+// activeDarkSig tracks the active light/dark appearance reactively without
+// requiring ui.Current() during signal flushes outside a window frame.
+var activeDarkSig = ui.NewSignal(false)
+
+// pal returns the active semantic palette reactively.
+func pal() AppPalette {
+	return paletteFor(activeDarkSig.Get())
+}
+
+// Reactive semantic color getters for style attributes so theme switches
+// update colors in place without rebuilding the view tree.
+var (
+	colCanvas        = func() style.Color { return pal().Canvas }
+	colSidebar       = func() style.Color { return pal().Sidebar }
+	colPanel         = func() style.Color { return pal().Panel }
+	colSubPanel      = func() style.Color { return pal().SubPanel }
+	colSurfaceHover  = func() style.Color { return pal().SurfaceHover }
+	colBorder        = func() style.Color { return pal().Border }
+	colBorderStrong  = func() style.Color { return pal().BorderStrong }
+	colDivider       = func() style.Color { return pal().Divider }
+	colText          = func() style.Color { return pal().Text }
+	colTextSecondary = func() style.Color { return pal().TextSecondary }
+	colTextMuted     = func() style.Color { return pal().TextMuted }
+	colAccent        = func() style.Color { return pal().Accent }
+	colAccentHover   = func() style.Color { return pal().AccentHover }
+	colAccentSoft    = func() style.Color { return pal().AccentSoft }
+	colAccentBorder  = func() style.Color { return pal().AccentBorder }
+	colAccentText    = func() style.Color { return pal().AccentText }
+	colOnAccent      = func() style.Color { return pal().OnAccent }
+	colSuccess       = func() style.Color { return pal().Success }
+	colSuccessSoft   = func() style.Color { return pal().SuccessSoft }
+	colSuccessBorder = func() style.Color { return pal().SuccessBorder }
+	colWarning       = func() style.Color { return pal().Warning }
+	colWarningSoft   = func() style.Color { return pal().WarningSoft }
+	colWarningBorder = func() style.Color { return pal().WarningBorder }
+	colDanger        = func() style.Color { return pal().Danger }
+	colDangerHover   = func() style.Color { return pal().DangerHover }
+	colDangerSoft    = func() style.Color { return pal().DangerSoft }
+	colDangerBorder  = func() style.Color { return pal().DangerBorder }
+	colOnDanger      = func() style.Color { return pal().OnDanger }
+)
 
 // buildAppTheme constructs a mygo ui.Theme aligned with the minimalist
 // engineering palette for either Light or Dark mode.
@@ -222,11 +265,11 @@ func buildAppTheme(dark bool) *ui.Theme {
 	t.FocusRingOffset = 1
 
 	if dark {
-		t.Inverse = ui.Hex("#252c38")
-		t.InverseText = ui.Hex("#f1f5f9")
+		t.Inverse = style.Hex("#252c38")
+		t.InverseText = style.Hex("#f1f5f9")
 	} else {
-		t.Inverse = ui.Hex("#1a202c")
-		t.InverseText = ui.Hex("#f8fafc")
+		t.Inverse = style.Hex("#1a202c")
+		t.InverseText = style.Hex("#f8fafc")
 	}
 
 	t.Radius = 6
@@ -251,15 +294,16 @@ func appThemeFor(dark bool) *ui.Theme {
 	return appLightTheme
 }
 
-// applyTheme resolves the active light/dark mode for the current frame,
-// updates mygo's window theme using cached *ui.Theme instances, and returns
-// the matching AppPalette.
+// applyTheme resolves the active light/dark mode, updates mygo's window theme
+// using cached *ui.Theme instances, and returns the matching AppPalette.
 func (a *App) applyTheme(c *ui.Context) AppPalette {
 	// Capture the OS/framework appearance only when c.Theme() is not one of our
 	// own cached themes, so switching System -> Dark -> System never locks onto
 	// our previously applied custom theme.
-	if cur := c.Theme(); cur != appLightTheme && cur != appDarkTheme {
-		a.systemDark = cur.Dark
+	if c != nil {
+		if cur := ui.Untrack(c.Theme); cur != appLightTheme && cur != appDarkTheme {
+			a.systemDark = cur.Dark
+		}
 	}
 
 	isDark := a.systemDark
@@ -270,27 +314,29 @@ func (a *App) applyTheme(c *ui.Context) AppPalette {
 		isDark = true
 	}
 	a.isDark = isDark
-	c.SetTheme(appThemeFor(isDark))
+	setIfChanged(a.isDarkSig, isDark)
+	setIfChanged(activeDarkSig, isDark)
+	if c != nil {
+		c.SetTheme(appThemeFor(isDark))
+	}
 	return paletteFor(isDark)
 }
 
-// setThemeMode updates the active appearance mode, applies it immediately for
-// the rest of the current frame, triggers a full-window repaint when attached
-// to a native window, and persists the preference to disk.
-func (a *App) setThemeMode(c *ui.Context, mode ThemeMode) {
+// setThemeMode updates the active appearance mode, applies it immediately,
+// and persists the preference to disk.
+func (a *App) setThemeMode(mode ThemeMode) {
 	if a.themeMode == mode {
 		return
 	}
 	a.themeMode = mode
+	setIfChanged(a.themeModeSig, mode)
+	c := a.uiCtx
+	if c == nil {
+		c = ui.Current()
+	}
 	a.applyTheme(c)
 	_ = storage.SaveThemeMode(mode.String())
 	if a.win != nil {
 		mygo.Theme.SetSource(mode.mygoSource())
-		a.win.Invalidate()
 	}
-}
-
-// palette returns the semantic palette for the current frame.
-func (a *App) palette(c *ui.Context) AppPalette {
-	return paletteFor(c.Theme().Dark)
 }

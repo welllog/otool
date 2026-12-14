@@ -13,6 +13,7 @@ import (
 	"github.com/welllog/otool/internal/storage"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,7 +29,9 @@ const (
 type App struct {
 	toastMu    sync.Mutex
 	stateMu    sync.RWMutex
+	headlessMu sync.Mutex
 	win        *mygo.Window
+	uiCtx      *ui.Context
 	toastQueue []string
 
 	// Active navigation page & theme mode
@@ -70,6 +73,7 @@ type App struct {
 
 	// --- QR Code Page State ---
 	qrTab           int
+	qrDecodeGen     atomic.Uint64
 	qrDecodeFile    string
 	qrDecodeText    string
 	qrDecodeThumb   *ui.Bitmap
@@ -128,7 +132,6 @@ type App struct {
 	imgCropTempH      int
 	imgCropOrigW      int
 	imgCropOrigH      int
-	imgCropPreview    *ui.Bitmap
 	imgCropTarget     string
 	imgCropDragMode   int
 	imgCropDragStartX float32
@@ -156,10 +159,12 @@ type App struct {
 	dedupSelectedDeleteCount    int
 	dedupThumbs                 map[string]*ui.Bitmap
 	dedupThumbOrder             []string
+	dedupThumbSigs              map[string]*ui.Signal[uint64]
 	dedupThumbMu                sync.Mutex
 	dedupThumbPending           map[string]bool
 	dedupThumbMissing           map[string]bool
-	dedupThumbRequests          chan dedupThumbRequest
+	dedupThumbQueue             []dedupThumbRequest
+	dedupThumbCond              *sync.Cond
 	dedupThumbCancel            chan struct{}
 	dedupThumbGeneration        uint64
 	dedupThumbWorkersOnce       sync.Once
@@ -196,6 +201,102 @@ type App struct {
 	dedupShowConfirmModal bool
 	dedupConfirmTrashOnly bool
 	dedupIsDeleting       bool
+
+	// --- MyGo 1.0 Reactive Signals ---
+	pageSig      *ui.Signal[int]
+	themeModeSig *ui.Signal[ThemeMode]
+	isDarkSig    *ui.Signal[bool]
+	toastSig     *ui.Signal[uint64]
+
+	// Text signals
+	textInSig        *ui.Signal[string]
+	textOutSig       *ui.Signal[string]
+	textOptSig       *ui.Signal[string]
+	textSecretKeySig *ui.Signal[string]
+	textSecretVisSig *ui.Signal[bool]
+	textCheckHmacSig *ui.Signal[bool]
+
+	// File signals
+	filePathSig         *ui.Signal[string]
+	fileOptSig          *ui.Signal[string]
+	fileSecretKeySig    *ui.Signal[string]
+	fileSecretVisSig    *ui.Signal[bool]
+	fileOutTextSig      *ui.Signal[string]
+	fileProgressSig     *ui.Signal[int64]
+	fileShowProgressSig *ui.Signal[bool]
+	fileIsProcessingSig *ui.Signal[bool]
+	fileConfirmModalSig *ui.Signal[bool]
+
+	// Conversion signals
+	convInTextSig    *ui.Signal[string]
+	convInBaseSig    *ui.Signal[int]
+	convOutBaseSig   *ui.Signal[int]
+	convInSelectSig  *ui.Signal[string]
+	convOutSelectSig *ui.Signal[string]
+	convOutTextSig   *ui.Signal[string]
+	convHasErrorSig  *ui.Signal[bool]
+
+	// QR signals
+	qrTabSig        *ui.Signal[int]
+	qrDecodeTextSig *ui.Signal[string]
+	qrEncodeTextSig *ui.Signal[string]
+	qrFgColorSig    *ui.Signal[string]
+	qrSizeSig       *ui.Signal[float64]
+	qrStateSig      *ui.Signal[uint64]
+
+	// Image signals
+	imgTabSig              *ui.Signal[int]
+	imgWidthSig            *ui.Signal[float64]
+	imgHeightSig           *ui.Signal[float64]
+	imgPercentSig          *ui.Signal[float64]
+	imgCropXSig            *ui.Signal[float64]
+	imgCropYSig            *ui.Signal[float64]
+	imgCropWSig            *ui.Signal[float64]
+	imgCropHSig            *ui.Signal[float64]
+	imgJpgQualitySig       *ui.Signal[float64]
+	imgWebpQualitySig      *ui.Signal[float64]
+	imgWebpLosslessSig     *ui.Signal[bool]
+	imgGifNumColorsSig     *ui.Signal[float64]
+	imgGifDrawOnBeforeSig  *ui.Signal[bool]
+	imgAvifQualitySig      *ui.Signal[float64]
+	imgAvifQualityAlphaSig *ui.Signal[float64]
+	imgAvifSpeedSig        *ui.Signal[float64]
+	imgHeicQualitySig      *ui.Signal[float64]
+	imgHeicLosslessSig     *ui.Signal[bool]
+	imgJxlQualitySig       *ui.Signal[float64]
+	imgJxlLosslessSig      *ui.Signal[bool]
+	folderKeepTreeSig      *ui.Signal[bool]
+	folderRecursiveSig     *ui.Signal[bool]
+	folderSkipSameSig      *ui.Signal[bool]
+	folderConfirmModalSig  *ui.Signal[bool]
+	imgCropModalOpenSig    *ui.Signal[bool]
+	imgCropTempXSig        *ui.Signal[float64]
+	imgCropTempYSig        *ui.Signal[float64]
+	imgCropTempWSig        *ui.Signal[float64]
+	imgCropTempHSig        *ui.Signal[float64]
+	imgStateSig            *ui.Signal[uint64]
+	imgCropDragSig         *ui.Signal[uint64]
+
+	// Dedup signals
+	dedupSelectedProfileSig     *ui.Signal[string]
+	dedupTargetDirSig           *ui.Signal[string]
+	dedupWebdavRootSig          *ui.Signal[string]
+	dedupSelectedModeSig        *ui.Signal[int]
+	dedupSelectedDistSig        *ui.Signal[int]
+	dedupRecursiveSig           *ui.Signal[bool]
+	dedupReadOnlySig            *ui.Signal[bool]
+	dedupShowConfigModalSig     *ui.Signal[bool]
+	dedupEditNameSig            *ui.Signal[string]
+	dedupEditWebdavURLSig       *ui.Signal[string]
+	dedupEditWebdavUserSig      *ui.Signal[string]
+	dedupEditWebdavPassSig      *ui.Signal[string]
+	dedupEditWebdavPassVisSig   *ui.Signal[bool]
+	dedupEditWebdavRootSig      *ui.Signal[string]
+	dedupShowConfirmModalSig    *ui.Signal[bool]
+	dedupConfirmTrashOnlySig    *ui.Signal[bool]
+	dedupShowCacheClearModalSig *ui.Signal[bool]
+	dedupStateSig               *ui.Signal[uint64]
+	dedupGroupsSig              *ui.Signal[uint64]
 }
 
 func defaultUserPath() string {
@@ -210,6 +311,18 @@ func defaultUserPath() string {
 	return home
 }
 
+func setIfChanged[T comparable](sig *ui.Signal[T], v T) {
+	if sig != nil && sig.Peek() != v {
+		sig.Set(v)
+	}
+}
+
+func bumpSig(sig *ui.Signal[uint64]) {
+	if sig != nil {
+		sig.Update(func(v uint64) uint64 { return v + 1 })
+	}
+}
+
 func NewApp() *App {
 	app := &App{
 		currentPage:     PageText,
@@ -219,6 +332,7 @@ func NewApp() *App {
 		dedupEditingIdx: -1,
 	}
 
+	app.initSignals()
 	app.resetTextState()
 	app.resetFileState()
 	app.resetConversionState()
@@ -227,8 +341,200 @@ func NewApp() *App {
 	app.resetImageFineState()
 	app.resetImageFolderState()
 	app.resetDedupSession()
+	app.syncSignals()
 
 	return app
+}
+
+func (a *App) initSignals() {
+	a.pageSig = ui.NewSignal(a.currentPage)
+	a.themeModeSig = ui.NewSignal(a.themeMode)
+	a.isDarkSig = ui.NewSignal(a.isDark)
+	a.toastSig = ui.NewSignal[uint64](0)
+
+	a.textInSig = ui.NewSignal("")
+	a.textOutSig = ui.NewSignal("")
+	a.textOptSig = ui.NewSignal("opensslAesEnc")
+	a.textSecretKeySig = ui.NewSignal("")
+	a.textSecretVisSig = ui.NewSignal(false)
+	a.textCheckHmacSig = ui.NewSignal(false)
+
+	a.filePathSig = ui.NewSignal("")
+	a.fileOptSig = ui.NewSignal("encrypt")
+	a.fileSecretKeySig = ui.NewSignal("")
+	a.fileSecretVisSig = ui.NewSignal(false)
+	a.fileOutTextSig = ui.NewSignal("")
+	a.fileProgressSig = ui.NewSignal[int64](0)
+	a.fileShowProgressSig = ui.NewSignal(false)
+	a.fileIsProcessingSig = ui.NewSignal(false)
+	a.fileConfirmModalSig = ui.NewSignal(false)
+
+	a.convInTextSig = ui.NewSignal("255")
+	a.convInBaseSig = ui.NewSignal(10)
+	a.convOutBaseSig = ui.NewSignal(16)
+	a.convInSelectSig = ui.NewSignal("10 进制")
+	a.convOutSelectSig = ui.NewSignal("16 进制")
+	a.convOutTextSig = ui.NewSignal("FF")
+	a.convHasErrorSig = ui.NewSignal(false)
+
+	a.qrTabSig = ui.NewSignal(0)
+	a.qrDecodeTextSig = ui.NewSignal("")
+	a.qrEncodeTextSig = ui.NewSignal("")
+	a.qrFgColorSig = ui.NewSignal("#000000")
+	a.qrSizeSig = ui.NewSignal[float64](256)
+	a.qrStateSig = ui.NewSignal[uint64](0)
+
+	a.imgTabSig = ui.NewSignal(0)
+	a.imgWidthSig = ui.NewSignal[float64](0)
+	a.imgHeightSig = ui.NewSignal[float64](0)
+	a.imgPercentSig = ui.NewSignal[float64](100)
+	a.imgCropXSig = ui.NewSignal[float64](0)
+	a.imgCropYSig = ui.NewSignal[float64](0)
+	a.imgCropWSig = ui.NewSignal[float64](0)
+	a.imgCropHSig = ui.NewSignal[float64](0)
+	a.imgJpgQualitySig = ui.NewSignal[float64](95)
+	a.imgWebpQualitySig = ui.NewSignal[float64](90)
+	a.imgWebpLosslessSig = ui.NewSignal(false)
+	a.imgGifNumColorsSig = ui.NewSignal[float64](256)
+	a.imgGifDrawOnBeforeSig = ui.NewSignal(false)
+	a.imgAvifQualitySig = ui.NewSignal[float64](60)
+	a.imgAvifQualityAlphaSig = ui.NewSignal[float64](60)
+	a.imgAvifSpeedSig = ui.NewSignal[float64](10)
+	a.imgHeicQualitySig = ui.NewSignal[float64](60)
+	a.imgHeicLosslessSig = ui.NewSignal(false)
+	a.imgJxlQualitySig = ui.NewSignal[float64](90)
+	a.imgJxlLosslessSig = ui.NewSignal(false)
+	a.folderKeepTreeSig = ui.NewSignal(true)
+	a.folderRecursiveSig = ui.NewSignal(true)
+	a.folderSkipSameSig = ui.NewSignal(true)
+	a.folderConfirmModalSig = ui.NewSignal(false)
+	a.imgCropModalOpenSig = ui.NewSignal(false)
+	a.imgCropTempXSig = ui.NewSignal[float64](0)
+	a.imgCropTempYSig = ui.NewSignal[float64](0)
+	a.imgCropTempWSig = ui.NewSignal[float64](0)
+	a.imgCropTempHSig = ui.NewSignal[float64](0)
+	a.imgStateSig = ui.NewSignal[uint64](0)
+	a.imgCropDragSig = ui.NewSignal[uint64](0)
+
+	a.dedupSelectedProfileSig = ui.NewSignal("")
+	a.dedupTargetDirSig = ui.NewSignal("")
+	a.dedupWebdavRootSig = ui.NewSignal("")
+	a.dedupSelectedModeSig = ui.NewSignal(0)
+	a.dedupSelectedDistSig = ui.NewSignal(1)
+	a.dedupRecursiveSig = ui.NewSignal(true)
+	a.dedupReadOnlySig = ui.NewSignal(false)
+	a.dedupShowConfigModalSig = ui.NewSignal(false)
+	a.dedupEditNameSig = ui.NewSignal("")
+	a.dedupEditWebdavURLSig = ui.NewSignal("")
+	a.dedupEditWebdavUserSig = ui.NewSignal("")
+	a.dedupEditWebdavPassSig = ui.NewSignal("")
+	a.dedupEditWebdavPassVisSig = ui.NewSignal(false)
+	a.dedupEditWebdavRootSig = ui.NewSignal("")
+	a.dedupShowConfirmModalSig = ui.NewSignal(false)
+	a.dedupConfirmTrashOnlySig = ui.NewSignal(true)
+	a.dedupShowCacheClearModalSig = ui.NewSignal(false)
+	a.dedupStateSig = ui.NewSignal[uint64](0)
+	a.dedupGroupsSig = ui.NewSignal[uint64](0)
+}
+
+// syncSignals pushes all App struct fields into their reactive signals.
+// It only writes signals whose value actually changed.
+func (a *App) syncSignals() {
+	setIfChanged(a.pageSig, a.currentPage)
+	setIfChanged(a.themeModeSig, a.themeMode)
+	setIfChanged(a.isDarkSig, a.isDark)
+
+	setIfChanged(a.textInSig, a.textIn)
+	setIfChanged(a.textOutSig, a.textOut)
+	setIfChanged(a.textOptSig, a.textOpt)
+	setIfChanged(a.textSecretKeySig, a.textSecretKey)
+	setIfChanged(a.textSecretVisSig, a.textSecretVisible)
+	setIfChanged(a.textCheckHmacSig, a.textCheckHmac)
+
+	setIfChanged(a.filePathSig, a.filePath)
+	setIfChanged(a.fileOptSig, a.fileOpt)
+	setIfChanged(a.fileSecretKeySig, a.fileSecretKey)
+	setIfChanged(a.fileSecretVisSig, a.fileSecretVisible)
+	setIfChanged(a.fileOutTextSig, a.fileOutText)
+	setIfChanged(a.fileProgressSig, a.fileProgress)
+	setIfChanged(a.fileShowProgressSig, a.fileShowProgress)
+	setIfChanged(a.fileIsProcessingSig, a.fileIsProcessing)
+	setIfChanged(a.fileConfirmModalSig, a.fileConfirmModal)
+
+	setIfChanged(a.convInTextSig, a.convInText)
+	setIfChanged(a.convInBaseSig, a.convInBase)
+	setIfChanged(a.convOutBaseSig, a.convOutBase)
+	setIfChanged(a.convInSelectSig, a.convInSelectStr)
+	setIfChanged(a.convOutSelectSig, a.convOutSelectStr)
+	setIfChanged(a.convOutTextSig, a.convOutText)
+	setIfChanged(a.convHasErrorSig, a.convHasError)
+
+	setIfChanged(a.qrTabSig, a.qrTab)
+	setIfChanged(a.qrDecodeTextSig, a.qrDecodeText)
+	setIfChanged(a.qrEncodeTextSig, a.qrEncodeText)
+	setIfChanged(a.qrFgColorSig, a.qrFgColor)
+	setIfChanged(a.qrSizeSig, a.qrSize)
+
+	setIfChanged(a.imgTabSig, a.imgTab)
+	setIfChanged(a.imgWidthSig, float64(a.imgOpts.Width))
+	setIfChanged(a.imgHeightSig, float64(a.imgOpts.Height))
+	setIfChanged(a.imgPercentSig, float64(a.imgOpts.Percent))
+	setIfChanged(a.imgCropXSig, float64(a.imgOpts.CropX))
+	setIfChanged(a.imgCropYSig, float64(a.imgOpts.CropY))
+	setIfChanged(a.imgCropWSig, float64(a.imgOpts.CropWidth))
+	setIfChanged(a.imgCropHSig, float64(a.imgOpts.CropHeight))
+	setIfChanged(a.imgJpgQualitySig, float64(a.imgOpts.JpgQuality))
+	setIfChanged(a.imgWebpQualitySig, float64(a.imgOpts.WebpQuality))
+	setIfChanged(a.imgWebpLosslessSig, a.imgOpts.WebpLossless)
+	setIfChanged(a.imgGifNumColorsSig, float64(a.imgOpts.GifNumColors))
+	setIfChanged(a.imgGifDrawOnBeforeSig, a.imgOpts.GifDrawOnBefore)
+	setIfChanged(a.imgAvifQualitySig, float64(a.imgOpts.AvifQuality))
+	setIfChanged(a.imgAvifQualityAlphaSig, float64(a.imgOpts.AvifQualityAlpha))
+	setIfChanged(a.imgAvifSpeedSig, float64(a.imgOpts.AvifSpeed))
+	setIfChanged(a.imgHeicQualitySig, float64(a.imgOpts.HeicQuality))
+	setIfChanged(a.imgHeicLosslessSig, a.imgOpts.HeicLossless)
+	setIfChanged(a.imgJxlQualitySig, float64(a.imgOpts.JxlQuality))
+	setIfChanged(a.imgJxlLosslessSig, a.imgOpts.JxlLossless)
+	setIfChanged(a.folderKeepTreeSig, a.folderKeepTree)
+	setIfChanged(a.folderRecursiveSig, a.folderRecursive)
+	setIfChanged(a.folderSkipSameSig, a.folderSkipSame)
+	setIfChanged(a.folderConfirmModalSig, a.folderConfirmModal)
+	setIfChanged(a.imgCropModalOpenSig, a.imgCropModalOpen)
+	setIfChanged(a.imgCropTempXSig, float64(a.imgCropTempX))
+	setIfChanged(a.imgCropTempYSig, float64(a.imgCropTempY))
+	setIfChanged(a.imgCropTempWSig, float64(a.imgCropTempW))
+	setIfChanged(a.imgCropTempHSig, float64(a.imgCropTempH))
+
+	if names := a.dedupProfileNames(); len(names) > 0 {
+		idx := a.dedupActiveProfileIdx
+		if idx < 0 || idx >= len(names) {
+			idx = 0
+		}
+		setIfChanged(a.dedupSelectedProfileSig, names[idx])
+	}
+	setIfChanged(a.dedupTargetDirSig, a.dedupScanOpts.TargetDir)
+	if a.dedupProfiles != nil && a.dedupActiveProfileIdx >= 0 && a.dedupActiveProfileIdx < len(a.dedupProfiles.Profiles) {
+		setIfChanged(a.dedupWebdavRootSig, a.dedupProfiles.Profiles[a.dedupActiveProfileIdx].WebDAV.RootPath)
+	}
+	setIfChanged(a.dedupSelectedModeSig, a.dedupSelectedModeIdx)
+	setIfChanged(a.dedupSelectedDistSig, a.dedupSelectedDistanceIdx)
+	setIfChanged(a.dedupRecursiveSig, a.dedupScanOpts.Recursive)
+	setIfChanged(a.dedupReadOnlySig, a.dedupScanOpts.ReadOnly)
+	setIfChanged(a.dedupShowConfigModalSig, a.dedupShowConfigModal)
+	setIfChanged(a.dedupEditNameSig, a.dedupEditName)
+	setIfChanged(a.dedupEditWebdavURLSig, a.dedupEditWebdavURL)
+	setIfChanged(a.dedupEditWebdavUserSig, a.dedupEditWebdavUser)
+	setIfChanged(a.dedupEditWebdavPassSig, a.dedupEditWebdavPass)
+	setIfChanged(a.dedupEditWebdavPassVisSig, a.dedupEditWebdavPassVis)
+	setIfChanged(a.dedupEditWebdavRootSig, a.dedupEditWebdavRoot)
+	setIfChanged(a.dedupShowConfirmModalSig, a.dedupShowConfirmModal)
+	setIfChanged(a.dedupConfirmTrashOnlySig, a.dedupConfirmTrashOnly)
+	setIfChanged(a.dedupShowCacheClearModalSig, a.dedupShowCacheClearModal)
+}
+
+func (a *App) setCurrentPage(page int) {
+	a.currentPage = page
+	setIfChanged(a.pageSig, page)
 }
 
 func (a *App) resetTextState() {
@@ -238,6 +544,7 @@ func (a *App) resetTextState() {
 	a.textSecretKey = ""
 	a.textSecretVisible = false
 	a.textCheckHmac = false
+	a.syncSignals()
 }
 
 func (a *App) resetFileState() {
@@ -252,6 +559,7 @@ func (a *App) resetFileState() {
 	a.fileProgress = 0
 	a.fileShowProgress = false
 	a.fileConfirmModal = false
+	a.syncSignals()
 }
 
 func (a *App) resetConversionState() {
@@ -262,15 +570,19 @@ func (a *App) resetConversionState() {
 	a.convOutSelectStr = "16 进制"
 	a.convOutText = "FF"
 	a.convHasError = false
+	a.syncSignals()
 }
 
 func (a *App) resetQRDecodeState() {
 	if a.qrIsDecoding {
 		return
 	}
+	a.qrDecodeGen.Add(1)
 	a.qrDecodeFile = ""
 	a.qrDecodeText = ""
 	a.qrDecodeThumb = nil
+	a.syncSignals()
+	bumpSig(a.qrStateSig)
 }
 
 func (a *App) resetQREncodeState() {
@@ -285,6 +597,8 @@ func (a *App) resetQREncodeState() {
 	a.qrSavePath = defaultUserPath()
 	a.qrPreviewBitmap = nil
 	a.qrLastSavedName = ""
+	a.syncSignals()
+	bumpSig(a.qrStateSig)
 }
 
 func (a *App) resetImageEncoderOpts() {
@@ -299,6 +613,8 @@ func (a *App) resetImageEncoderOpts() {
 	def.CropHeight = a.imgOpts.CropHeight
 	def.OutPath = a.imgOpts.OutPath
 	a.imgOpts = def
+	a.syncSignals()
+	bumpSig(a.imgStateSig)
 }
 
 func (a *App) resetImageFineState() {
@@ -316,6 +632,8 @@ func (a *App) resetImageFineState() {
 	a.imgShowProgress = false
 	a.imgCurFile = ""
 	a.resetCropSelection()
+	a.syncSignals()
+	bumpSig(a.imgStateSig)
 }
 
 func (a *App) resetImageFolderState() {
@@ -340,6 +658,8 @@ func (a *App) resetImageFolderState() {
 	a.folderSkippedCount = 0
 	a.folderConfirmModal = false
 	a.resetImageEncoderOpts()
+	a.syncSignals()
+	bumpSig(a.imgStateSig)
 }
 
 // resetDedupSession clears transient scan results and restores default scan
@@ -367,6 +687,9 @@ func (a *App) resetDedupSession() {
 	a.dedupShowConfirmModal = false
 	a.dedupConfirmTrashOnly = true
 	a.resetDedupThumbCache()
+	a.syncSignals()
+	bumpSig(a.dedupStateSig)
+	bumpSig(a.dedupGroupsSig)
 }
 
 // setFolderSrc sets source directory and defaults output to [src]_converted unless user customized it
@@ -376,6 +699,7 @@ func (a *App) setFolderSrc(src string) {
 		a.folderOutPath = src + "_converted"
 		a.folderOutCustom = false
 	}
+	bumpSig(a.imgStateSig)
 }
 
 func (a *App) SetWindow(win *mygo.Window) {
@@ -385,13 +709,52 @@ func (a *App) SetWindow(win *mygo.Window) {
 	}
 }
 
-func (a *App) update(fn func()) {
+func (a *App) update(fn func(), notify ...*ui.Signal[uint64]) {
+	a.dispatchUpdate(fn, true, notify...)
+}
+
+// updateSignals runs fn on the UI thread and bumps only the specified signals,
+// skipping full syncSignals() for high-frequency updates (such as thumbnail
+// completions and scan progress) that do not modify synced input fields.
+func (a *App) updateSignals(fn func(), notify ...*ui.Signal[uint64]) {
+	a.dispatchUpdate(fn, false, notify...)
+}
+
+func (a *App) dispatchUpdate(fn func(), syncAll bool, notify ...*ui.Signal[uint64]) {
+	run := func() {
+		if a.win == nil {
+			a.headlessMu.Lock()
+			defer a.headlessMu.Unlock()
+			a.stateMu.Lock()
+			fn()
+			a.stateMu.Unlock()
+		} else {
+			fn()
+		}
+		if syncAll {
+			a.syncSignals()
+		}
+		for _, sig := range notify {
+			bumpSig(sig)
+		}
+	}
 	if a.win != nil {
-		a.win.Update(fn)
+		a.win.Update(run)
 	} else {
-		a.stateMu.Lock()
-		defer a.stateMu.Unlock()
-		fn()
+		run()
+	}
+}
+
+func (a *App) flushToasts(c *ui.Context) {
+	if c == nil {
+		return
+	}
+	a.toastMu.Lock()
+	queued := a.toastQueue
+	a.toastQueue = nil
+	a.toastMu.Unlock()
+	for _, msg := range queued {
+		c.Toast(msg)
 	}
 }
 
@@ -402,7 +765,11 @@ func (a *App) Toast(msg string) {
 	a.toastMu.Unlock()
 
 	if a.win != nil {
-		a.win.Invalidate()
+		a.win.Update(func() {
+			bumpSig(a.toastSig)
+		})
+	} else {
+		bumpSig(a.toastSig)
 	}
 }
 
@@ -420,59 +787,66 @@ func (a *App) GetFolderBatchResult() (isProcessing bool, success, copied, fail, 
 	return a.folderIsProcessing, a.folderSuccessCount, a.folderCopiedCount, a.folderFailCount, a.folderSkippedCount
 }
 
-// View builds the entire native UI tree.
-func (a *App) View(c *ui.Context) {
-	// Headless tests call View directly on a test goroutine while background
-	// workers use App.update. Serialize that test-only path with the same lock
-	// used by update when no native window exists.
-	if a.win == nil && a.currentPage == PageDedup {
-		a.stateMu.Lock()
-		defer a.stateMu.Unlock()
+// View builds the entire native UI tree once and binds reactive updates via signals.
+func (a *App) View() {
+	c := ui.Current()
+	a.uiCtx = c
+
+	if a.win == nil {
+		a.headlessMu.Lock()
+		a.syncSignals()
+		a.headlessMu.Unlock()
 	}
 
 	a.applyTheme(c)
+	a.flushToasts(c)
 
-	// Flush queued toasts from background tasks
-	a.toastMu.Lock()
-	for len(a.toastQueue) > 0 {
-		msg := a.toastQueue[0]
-		a.toastQueue = a.toastQueue[1:]
-		c.Toast(msg)
-	}
-	a.toastMu.Unlock()
+	// Flush background toasts reactively whenever Toast() is called.
+	ui.Watch(a.toastSig.Get, func(_, _ uint64) {
+		a.flushToasts(c)
+	})
 
-	ui.Row(c).
-		Fill().
-		AlignItems(ui.Stretch).
+	// Re-apply theme whenever themeModeSig changes (including from tests).
+	ui.Watch(a.themeModeSig.Get, func(mode, _ ThemeMode) {
+		a.themeMode = mode
+		a.applyTheme(c)
+	})
+
+	// Track OS theme changes when in ThemeModeSystem.
+	ui.Watch(func() bool { return c.Theme().Dark }, func(_, _ bool) {
+		a.applyTheme(c)
+	})
+
+	ui.Row().
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).
 		Children(func() {
 			// 1. Sidebar Navigation
-			a.sidebar(c)
+			a.sidebar()
 
-			// 2. Main Content Area (re-read palette after sidebar so a theme click applies on the same frame)
-			ui.Column(c).
-				Grow(1).
-				MinWidth(0).
-				Background(a.palette(c).Canvas).
+			// 2. Main Content Area
+			ui.Column().
+				Style(s.Grow(1), s.MinWidth(0), s.Background(colCanvas)).
 				Children(func() {
 					// Scrollable page content with balanced whitespace
-					ui.Scroll(c).
-						Grow(1).
-						Padding(20, 28, 28).
+					ui.ScrollView().
+						Style(s.Grow(1), s.Padding(20, 28, 28, 28)).
 						Children(func() {
-							switch a.currentPage {
-							case PageText:
-								a.viewText(c)
-							case PageFile:
-								a.viewFile(c)
-							case PageConversion:
-								a.viewConversion(c)
-							case PageImage:
-								a.viewImage(c)
-							case PageQRCode:
-								a.viewQRCode(c)
-							case PageDedup:
-								a.viewDedup(c)
-							}
+							ui.DynamicOn(a.pageSig.Get, func(page int) {
+								switch page {
+								case PageText:
+									a.viewText()
+								case PageFile:
+									a.viewFile()
+								case PageConversion:
+									a.viewConversion()
+								case PageImage:
+									a.viewImage()
+								case PageQRCode:
+									a.viewQRCode()
+								case PageDedup:
+									a.viewDedup()
+								}
+							})
 						})
 				})
 		})

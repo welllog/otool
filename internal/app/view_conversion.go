@@ -7,6 +7,7 @@ import (
 
 	"github.com/welllog/otool/internal/services"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,11 +33,15 @@ var allBaseNames = func() []string {
 	return names
 }()
 
-func (a *App) viewConversion(c *ui.Context) {
-	p := a.palette(c)
+func (a *App) recomputeConversion() {
+	inText := a.convInTextSig.Peek()
+	inBase := a.convInBaseSig.Peek()
+	outBase := a.convOutBaseSig.Peek()
+	a.convInText = inText
+	a.convInBase = inBase
+	a.convOutBase = outBase
 
-	// Reactive calculation
-	res, err := services.ConvertBase(a.convInText, a.convInBase, a.convOutBase)
+	res, err := services.ConvertBase(inText, inBase, outBase)
 	if err != nil {
 		a.convOutText = "Error"
 		a.convHasError = true
@@ -44,116 +49,165 @@ func (a *App) viewConversion(c *ui.Context) {
 		a.convOutText = res
 		a.convHasError = false
 	}
+	setIfChanged(a.convOutTextSig, a.convOutText)
+	setIfChanged(a.convHasErrorSig, a.convHasError)
+}
 
-	ui.Column(c).Gap(14).Children(func() {
-		PageHeader(c, "进制转换", "支持 2 至 36 进制之间的实时解析与同步转换", func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				StatusBadge(c, fmt.Sprintf("BASE %d -> %d", a.convInBase, a.convOutBase), BadgeAccent)
-				if ui.Button(c, "重置").Clicked() {
+type convWatchKey struct {
+	inBase  int
+	outBase int
+	text    string
+}
+
+func (a *App) viewConversion() {
+	a.recomputeConversion()
+
+	// Recompute whenever input text or either base changes.
+	ui.Watch(func() convWatchKey {
+		return convWatchKey{
+			inBase:  a.convInBaseSig.Get(),
+			outBase: a.convOutBaseSig.Get(),
+			text:    a.convInTextSig.Get(),
+		}
+	}, func(_, _ convWatchKey) {
+		a.recomputeConversion()
+	})
+
+	ui.Column().Style(s.Gap(14)).Children(func() {
+		PageHeader("进制转换", "支持 2 至 36 进制之间的实时解析与同步转换", func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				StatusBadge(func() string {
+					return fmt.Sprintf("BASE %d -> %d", a.convInBaseSig.Get(), a.convOutBaseSig.Get())
+				}, BadgeAccent)
+				ui.Button("重置").OnClick(func() {
 					a.resetConversionState()
-					c.Toast("已重置进制转换")
-				}
+					ui.Current().Toast("已重置进制转换")
+				})
 			})
 		})
 
 		// Grid of Input and Output Cards
-		ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
+		ui.Row().Style(s.Gap(14), s.Align(s.Start)).Children(func() {
 			// Input Side
-			ui.Column(c).Grow(1).Basis(0).Children(func() {
-				Card(c, "输入源", IconConversion, func() {
-					PillBadge(c, fmt.Sprintf("%d 进制", a.convInBase))
+			ui.Column().Style(s.Grow(1), s.Basis(0)).Children(func() {
+				Card("输入源", IconConversion, func() {
+					PillBadge(func() string { return fmt.Sprintf("%d 进制", a.convInBaseSig.Get()) })
 				}, func() {
-					ui.Column(c).Gap(12).Children(func() {
+					ui.Column().Style(s.Gap(12)).Children(func() {
 						// Quick Buttons
-						SectionLabel(c, "常用进制")
-						ui.Row(c).Gap(6).Wrap().Children(func() {
+						SectionLabel("常用进制")
+						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 							for _, b := range commonBases {
 								base := b
-								if OptionChip(c, base.Name, a.convInBase == base.Value, false) {
-									a.convInBase = base.Value
-									a.convInSelectStr = fmt.Sprintf("%d 进制", base.Value)
-								}
+								OptionChip(
+									base.Name,
+									func() bool { return a.convInBaseSig.Get() == base.Value },
+									nil,
+									func() {
+										a.convInBase = base.Value
+										a.convInSelectStr = fmt.Sprintf("%d 进制", base.Value)
+										a.convInBaseSig.Set(base.Value)
+										a.convInSelectSig.Set(a.convInSelectStr)
+									},
+								)
 							}
 						})
 
 						// Detailed Select Dropdown (2..36)
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "更多进制:").FontSize(12).TextColor(p.TextMuted)
-							if ui.Select(c, &a.convInSelectStr, allBaseNames).Changed() {
-								parts := strings.Split(a.convInSelectStr, " ")
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text("更多进制:").Style(s.FontSize(12), s.TextColor(colTextMuted))
+							ui.Select(a.convInSelectSig, allBaseNames).OnChange(func() {
+								sel := a.convInSelectSig.Peek()
+								a.convInSelectStr = sel
+								parts := strings.Split(sel, " ")
 								if len(parts) > 0 {
 									if v, err := strconv.Atoi(parts[0]); err == nil {
 										a.convInBase = v
+										a.convInBaseSig.Set(v)
 									}
 								}
-							}
+							})
 						})
 
 						// Input value
-						SectionLabel(c, "待转换数值")
-						ui.TextInput(c, &a.convInText).
+						SectionLabel("待转换数值")
+						ui.TextInput(a.convInTextSig).
 							Placeholder("输入数值，例如 255 或 FF...").
-							Font("monospace").
-							FontSize(15).
-							Bold()
+							Style(s.Font("monospace"), s.FontSize(15), s.FontWeight(s.Bold))
 					})
 				})
 			})
 
 			// Output Side
-			ui.Column(c).Grow(1).Basis(0).Children(func() {
-				Card(c, "目标结果", IconCheck, func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						PillBadge(c, fmt.Sprintf("%d 进制", a.convOutBase))
-						if !a.convHasError && a.convOutText != "" {
-							CopyButton(c, a.convOutText)
-						}
+			ui.Column().Style(s.Grow(1), s.Basis(0)).Children(func() {
+				Card("目标结果", IconCheck, func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						PillBadge(func() string { return fmt.Sprintf("%d 进制", a.convOutBaseSig.Get()) })
+						ui.Show(func() bool {
+							return !a.convHasErrorSig.Get() && a.convOutTextSig.Get() != ""
+						}, func() {
+							CopyButton(func() string { return a.convOutTextSig.Peek() })
+						})
 					})
 				}, func() {
-					ui.Column(c).Gap(12).Children(func() {
+					ui.Column().Style(s.Gap(12)).Children(func() {
 						// Quick Buttons
-						SectionLabel(c, "常用进制")
-						ui.Row(c).Gap(6).Wrap().Children(func() {
+						SectionLabel("常用进制")
+						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 							for _, b := range commonBases {
 								base := b
-								if OptionChip(c, base.Name, a.convOutBase == base.Value, false) {
-									a.convOutBase = base.Value
-									a.convOutSelectStr = fmt.Sprintf("%d 进制", base.Value)
-								}
+								OptionChip(
+									base.Name,
+									func() bool { return a.convOutBaseSig.Get() == base.Value },
+									nil,
+									func() {
+										a.convOutBase = base.Value
+										a.convOutSelectStr = fmt.Sprintf("%d 进制", base.Value)
+										a.convOutBaseSig.Set(base.Value)
+										a.convOutSelectSig.Set(a.convOutSelectStr)
+									},
+								)
 							}
 						})
 
 						// Detailed Select Dropdown (2..36)
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "更多进制:").FontSize(12).TextColor(p.TextMuted)
-							if ui.Select(c, &a.convOutSelectStr, allBaseNames).Changed() {
-								parts := strings.Split(a.convOutSelectStr, " ")
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text("更多进制:").Style(s.FontSize(12), s.TextColor(colTextMuted))
+							ui.Select(a.convOutSelectSig, allBaseNames).OnChange(func() {
+								sel := a.convOutSelectSig.Peek()
+								a.convOutSelectStr = sel
+								parts := strings.Split(sel, " ")
 								if len(parts) > 0 {
 									if v, err := strconv.Atoi(parts[0]); err == nil {
 										a.convOutBase = v
+										a.convOutBaseSig.Set(v)
 									}
 								}
-							}
+							})
 						})
 
 						// Output value
-						SectionLabel(c, "转换结果")
-						outDisplay := a.convOutText
-						resInput := ui.TextInput(c, &outDisplay).
+						SectionLabel("转换结果")
+						ui.TextInput(a.convOutTextSig).
 							ReadOnly(true).
-							Font("monospace").
-							FontSize(15).
-							Bold()
+							Style(
+								s.Font("monospace"),
+								s.FontSize(15),
+								s.FontWeight(s.Bold),
+								s.TextColor(func() s.Color {
+									if a.convHasErrorSig.Get() {
+										return pal().Danger
+									}
+									return pal().AccentText
+								}),
+							)
 
-						if a.convHasError {
-							resInput.TextColor(p.Danger)
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, IconWarn).Size(13, 13).TextColor(p.Danger)
-								ui.Text(c, "输入数值包含当前进制非法字符").FontSize(11).TextColor(p.Danger)
+						ui.Show(a.convHasErrorSig, func() {
+							ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+								ui.Icon(IconWarn).Style(s.Width(13), s.Height(13), s.TextColor(colDanger))
+								ui.Text("输入数值包含当前进制非法字符").Style(s.FontSize(11), s.TextColor(colDanger))
 							})
-						} else {
-							resInput.TextColor(p.AccentText)
-						}
+						})
 					})
 				})
 			})

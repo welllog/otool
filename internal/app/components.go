@@ -2,26 +2,28 @@ package app
 
 import (
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PageHeader renders a compact, restrained module header with clear title,
 // optional technical subtitle, and optional right-side controls.
-func PageHeader(c *ui.Context, title string, subtitle string, extra func()) {
-	p := paletteFor(c.Theme().Dark)
-	ui.Row(c).
-		Padding(0, 0, 12, 0).
-		BorderWidth(0, 0, 1, 0).
-		BorderColor(p.Divider).
-		AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).
-		Gap(12).
-		Wrap().
+func PageHeader(title string, subtitle string, extra func()) {
+	ui.Row().
+		Style(
+			s.Padding(0, 0, 12, 0),
+			s.BorderColor(colDivider),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.Gap(12),
+			s.Wrap(true),
+			s.BorderWidth(0, 0, 1, 0),
+		).
 		Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(17).Bold().TextColor(p.Text)
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Text(title).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(colText))
 				if subtitle != "" {
-					ui.Text(c, subtitle).FontSize(11).TextColor(p.TextMuted)
+					ui.Text(subtitle).Style(s.FontSize(11), s.TextColor(colTextMuted))
 				}
 			})
 			if extra != nil {
@@ -32,27 +34,32 @@ func PageHeader(c *ui.Context, title string, subtitle string, extra func()) {
 
 // Card creates a flat, border-defined surface panel differentiated from the
 // workspace canvas by a subtle grayscale lift rather than heavy drop shadows.
-func Card(c *ui.Context, title string, icon *ui.SVG, extra func(), body func()) ui.Element {
-	p := paletteFor(c.Theme().Dark)
-	return ui.Column(c).
-		Padding(16).
-		Gap(12).
-		Radius(8).
-		Background(p.Panel).
-		Border(1, p.Border).
+// title may be a string or a func() string for reactive headings.
+func Card[T ui.StringValue](title T, icon *ui.SVG, extra func(), body func()) ui.Element {
+	hasTitle := true
+	if str, ok := any(title).(string); ok && str == "" {
+		hasTitle = false
+	}
+	return ui.Column().
+		Style(
+			s.Padding(16),
+			s.Gap(12),
+			s.Radius(8),
+			s.Background(colPanel),
+			s.BorderWidth(1),
+			s.BorderColor(colBorder),
+		).
 		Children(func() {
-			if title != "" || extra != nil {
-				ui.Row(c).
-					AlignItems(ui.Center).
-					Justify(ui.SpaceBetween).
-					Gap(8).
+			if hasTitle || extra != nil {
+				ui.Row().
+					Style(s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).
 					Children(func() {
-						ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+						ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
 							if icon != nil {
-								ui.Icon(c, icon).Size(15, 15).TextColor(p.TextMuted)
+								ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(colTextMuted))
 							}
-							if title != "" {
-								ui.Text(c, title).FontSize(13).Bold().TextColor(p.Text)
+							if hasTitle {
+								ui.Text(title).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(colText))
 							}
 						})
 						if extra != nil {
@@ -65,237 +72,307 @@ func Card(c *ui.Context, title string, icon *ui.SVG, extra func(), body func()) 
 }
 
 // SectionLabel renders a restrained subsection heading inside a panel.
-func SectionLabel(c *ui.Context, label string) {
-	p := paletteFor(c.Theme().Dark)
-	ui.Text(c, label).FontSize(11).Bold().TextColor(p.TextSecondary)
+// label may be a string or a func() string for reactive labels.
+func SectionLabel[T ui.StringValue](label T) {
+	ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(colTextSecondary))
 }
 
-// ModalShell renders a consistent container inside ui.Modal across all pages,
-// relying on ui.Modal's native surface chrome to avoid double borders.
-func ModalShell(c *ui.Context, width float32, body func()) {
-	ui.Column(c).
-		Width(width).
-		Padding(20).
-		Gap(14).
+// ModalShell renders a consistent container inside ui.Dialog across all pages,
+// relying on ui.Dialog's native surface chrome to avoid double borders.
+func ModalShell(width float32, body func()) {
+	ui.Column().
+		Style(s.Width(width), s.Padding(20), s.Gap(14)).
 		Children(body)
 }
 
 // OptionChip renders a selectable engineering-style toggle chip using the
 // single restrained accent color when active and neutral surface when inactive.
-func OptionChip(c *ui.Context, label string, selected bool, disabled bool) bool {
-	p := paletteFor(c.Theme().Dark)
-	btn := ui.ButtonBase(c).
-		Padding(5, 10).
-		Radius(6).
-		AlignItems(ui.Center).
-		Border(1, p.Border).
-		Disabled(disabled)
+func OptionChip(label string, selected func() bool, disabled func() bool, onClick func()) {
+	isDisabled := func() bool {
+		return disabled != nil && disabled()
+	}
+	btn := ui.ButtonBase().
+		Disabled(isDisabled).
+		Style(
+			s.Padding(5, 10),
+			s.Radius(6),
+			s.Align(s.Center),
+			s.BorderWidth(1),
+			s.Dynamic(func() s.Attr {
+				p := pal()
+				dis := isDisabled()
+				sel := selected != nil && selected()
+				base := s.Of(s.Cursor(s.CursorPointer))
+				if dis {
+					base = s.Of(s.Opacity(0.5))
+				}
+				if sel {
+					return s.Of(base, s.Background(p.Accent), s.BorderColor(p.Accent))
+				}
+				if dis {
+					return s.Of(base, s.Background(p.SubPanel), s.BorderColor(p.Border))
+				}
+				return s.Of(
+					base,
+					s.Background(p.SubPanel),
+					s.BorderColor(p.Border),
+					s.Hover(s.Background(p.SurfaceHover), s.BorderColor(p.BorderStrong)),
+				)
+			}),
+		)
 
-	if !disabled {
-		btn.Cursor(ui.CursorPointer)
-	} else {
-		btn.Opacity(0.5)
+	if onClick != nil {
+		btn.OnClick(func() {
+			if !isDisabled() {
+				onClick()
+			}
+		})
 	}
 
-	switch {
-	case selected:
-		btn.Background(p.Accent).Border(1, p.Accent)
-	case !disabled && btn.Hovered():
-		btn.Background(p.SurfaceHover).Border(1, p.BorderStrong)
-	default:
-		btn.Background(p.SubPanel)
-	}
-
-	clicked := !disabled && btn.Clicked()
 	btn.Children(func() {
-		txtColor := p.Text
-		if selected {
-			txtColor = p.OnAccent
-		} else if disabled {
-			txtColor = p.TextMuted
-		}
-		ui.Text(c, label).FontSize(11).Bold().TextColor(txtColor)
+		ui.Text(label).Style(
+			s.FontSize(11),
+			s.FontWeight(s.Bold),
+			s.TextColor(func() s.Color {
+				p := pal()
+				if selected != nil && selected() {
+					return p.OnAccent
+				}
+				if isDisabled() {
+					return p.TextMuted
+				}
+				return p.Text
+			}),
+		)
 	})
-	return clicked
 }
 
 // OptionChipDanger renders a selectable option chip for destructive modes.
-func OptionChipDanger(c *ui.Context, label string, selected bool, disabled bool) bool {
-	p := paletteFor(c.Theme().Dark)
-	btn := ui.ButtonBase(c).
-		Padding(5, 10).
-		Radius(6).
-		AlignItems(ui.Center).
-		Border(1, p.Border).
-		Disabled(disabled)
+func OptionChipDanger(label string, selected func() bool, disabled func() bool, onClick func()) {
+	isDisabled := func() bool {
+		return disabled != nil && disabled()
+	}
+	btn := ui.ButtonBase().
+		Disabled(isDisabled).
+		Style(
+			s.Padding(5, 10),
+			s.Radius(6),
+			s.Align(s.Center),
+			s.BorderWidth(1),
+			s.Dynamic(func() s.Attr {
+				p := pal()
+				dis := isDisabled()
+				sel := selected != nil && selected()
+				base := s.Of(s.Cursor(s.CursorPointer))
+				if dis {
+					base = s.Of(s.Opacity(0.5))
+				}
+				if sel {
+					return s.Of(base, s.Background(p.Danger), s.BorderColor(p.Danger))
+				}
+				if dis {
+					return s.Of(base, s.Background(p.SubPanel), s.BorderColor(p.Border))
+				}
+				return s.Of(
+					base,
+					s.Background(p.SubPanel),
+					s.BorderColor(p.Border),
+					s.Hover(s.Background(p.DangerSoft), s.BorderColor(p.DangerBorder)),
+				)
+			}),
+		)
 
-	if !disabled {
-		btn.Cursor(ui.CursorPointer)
-	} else {
-		btn.Opacity(0.5)
+	if onClick != nil {
+		btn.OnClick(func() {
+			if !isDisabled() {
+				onClick()
+			}
+		})
 	}
 
-	switch {
-	case selected:
-		btn.Background(p.Danger).Border(1, p.Danger)
-	case !disabled && btn.Hovered():
-		btn.Background(p.DangerSoft).Border(1, p.DangerBorder)
-	default:
-		btn.Background(p.SubPanel)
-	}
-
-	clicked := !disabled && btn.Clicked()
 	btn.Children(func() {
-		txtColor := p.Text
-		if selected {
-			txtColor = p.OnDanger
-		} else if disabled {
-			txtColor = p.TextMuted
-		}
-		ui.Text(c, label).FontSize(11).Bold().TextColor(txtColor)
+		ui.Text(label).Style(
+			s.FontSize(11),
+			s.FontWeight(s.Bold),
+			s.TextColor(func() s.Color {
+				p := pal()
+				if selected != nil && selected() {
+					return p.OnDanger
+				}
+				if isDisabled() {
+					return p.TextMuted
+				}
+				return p.Text
+			}),
+		)
 	})
-	return clicked
 }
 
 // CopyButton creates a compact button that writes text to clipboard and shows toast.
-func CopyButton(c *ui.Context, text string) {
-	p := paletteFor(c.Theme().Dark)
-	btn := ui.ButtonBase(c).
-		Padding(4, 9).
-		Radius(6).
-		Gap(4).
-		AlignItems(ui.Center).
-		Background(p.SubPanel).
-		Border(1, p.Border).
-		Cursor(ui.CursorPointer)
+func CopyButton(getText func() string) {
+	btn := ui.ButtonBase().
+		Style(
+			s.Padding(4, 9),
+			s.Radius(6),
+			s.Gap(4),
+			s.Align(s.Center),
+			s.Background(colSubPanel),
+			s.BorderWidth(1),
+			s.BorderColor(colBorder),
+			s.Cursor(s.CursorPointer),
+			s.Dynamic(func() s.Attr {
+				p := pal()
+				return s.Hover(s.Background(p.SurfaceHover), s.BorderColor(p.BorderStrong))
+			}),
+		)
 
-	if btn.Hovered() {
-		btn.Background(p.SurfaceHover).Border(1, p.BorderStrong)
-	}
-
-	if btn.Clicked() {
+	btn.OnClick(func() {
+		c := ui.Current()
+		text := ""
+		if getText != nil {
+			text = getText()
+		}
 		if text != "" {
 			mygo.Clipboard.WriteText(text)
 			c.Toast("已复制到剪贴板")
 		} else {
 			c.Toast("没有可复制的内容")
 		}
-	}
+	})
 
 	btn.Children(func() {
-		ui.Icon(c, IconCopy).Size(12, 12).TextColor(p.TextSecondary)
-		ui.Text(c, "复制").FontSize(11).TextColor(p.TextSecondary)
+		ui.Icon(IconCopy).Style(s.Width(12), s.Height(12), s.TextColor(colTextSecondary))
+		ui.Text("复制").Style(s.FontSize(11), s.TextColor(colTextSecondary))
 	})
 }
 
 // PillBadge renders a compact monospace technical badge (counts, lengths, formats).
-func PillBadge(c *ui.Context, label string) {
-	StatusBadge(c, label, BadgeNeutral)
+func PillBadge[T ui.StringValue](label T) {
+	StatusBadge(label, BadgeNeutral)
+}
+
+func badgeColors(p AppPalette, tone BadgeTone) (bg, border, fg s.Color) {
+	switch tone {
+	case BadgeAccent:
+		return p.AccentSoft, p.AccentBorder, p.AccentText
+	case BadgeSuccess:
+		return p.SuccessSoft, p.SuccessBorder, p.Success
+	case BadgeWarning:
+		return p.WarningSoft, p.WarningBorder, p.Warning
+	case BadgeDanger:
+		return p.DangerSoft, p.DangerBorder, p.Danger
+	default:
+		return p.SubPanel, p.Border, p.TextSecondary
+	}
 }
 
 // StatusBadge renders a compact semantic status or metric badge adapted to Light/Dark mode.
-func StatusBadge(c *ui.Context, label string, tone BadgeTone) {
-	p := paletteFor(c.Theme().Dark)
-	bg, border, fg := p.SubPanel, p.Border, p.TextSecondary
-	switch tone {
-	case BadgeAccent:
-		bg, border, fg = p.AccentSoft, p.AccentBorder, p.AccentText
-	case BadgeSuccess:
-		bg, border, fg = p.SuccessSoft, p.SuccessBorder, p.Success
-	case BadgeWarning:
-		bg, border, fg = p.WarningSoft, p.WarningBorder, p.Warning
-	case BadgeDanger:
-		bg, border, fg = p.DangerSoft, p.DangerBorder, p.Danger
-	}
-
-	ui.Row(c).
-		Padding(2, 7).
-		Radius(5).
-		Background(bg).
-		Border(1, border).
-		AlignItems(ui.Center).
+func StatusBadge[T ui.StringValue](label T, tone BadgeTone) {
+	ui.Row().
+		Style(
+			s.Padding(2, 7),
+			s.Radius(5),
+			s.BorderWidth(1),
+			s.Align(s.Center),
+			s.Background(func() s.Color { bg, _, _ := badgeColors(pal(), tone); return bg }),
+			s.BorderColor(func() s.Color { _, border, _ := badgeColors(pal(), tone); return border }),
+		).
 		Children(func() {
-			ui.Text(c, label).FontSize(10).Bold().Font("monospace").TextColor(fg)
+			ui.Text(label).Style(
+				s.FontSize(10),
+				s.FontWeight(s.Bold),
+				s.Font("monospace"),
+				s.TextColor(func() s.Color { _, _, fg := badgeColors(pal(), tone); return fg }),
+			)
 		})
 }
 
 // DangerButton renders a destructive confirmation action button adapted to both modes.
-func DangerButton(c *ui.Context, label string, disabled bool) bool {
-	return DangerActionButton(c, label, 0, 0, disabled)
+func DangerButton[T ui.StringValue](label T, disabled func() bool, onClick func()) {
+	DangerActionButton(label, 0, 0, disabled, onClick)
 }
 
 // DangerActionButton renders a destructive action button with optional fixed
 // dimensions so primary execution rows keep stable geometry across modes.
-func DangerActionButton(c *ui.Context, label string, width, height float32, disabled bool) bool {
-	p := paletteFor(c.Theme().Dark)
-	btn := ui.ButtonBase(c).
-		Padding(7, 14).
-		Radius(6).
-		AlignItems(ui.Center).
-		Justify(ui.Center).
-		Background(p.Danger).
-		Border(1, p.Danger).
-		Disabled(disabled)
-
+func DangerActionButton[T ui.StringValue](label T, width, height float32, disabled func() bool, onClick func()) {
+	isDisabled := func() bool {
+		return disabled != nil && disabled()
+	}
+	attrs := []s.Attr{
+		s.Padding(7, 14),
+		s.Radius(6),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.BorderWidth(1),
+		s.Dynamic(func() s.Attr {
+			p := pal()
+			if isDisabled() {
+				return s.Of(s.Background(p.Danger), s.BorderColor(p.Danger), s.Opacity(0.5))
+			}
+			return s.Of(
+				s.Background(p.Danger),
+				s.BorderColor(p.Danger),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(p.DangerHover), s.BorderColor(p.DangerHover)),
+			)
+		}),
+	}
 	if width > 0 {
-		btn.Width(width)
+		attrs = append(attrs, s.Width(width))
 	}
 	if height > 0 {
-		btn.Height(height)
+		attrs = append(attrs, s.Height(height))
 	}
 
-	if !disabled {
-		btn.Cursor(ui.CursorPointer)
-		if btn.Hovered() {
-			btn.Background(p.DangerHover).Border(1, p.DangerHover)
-		}
-	} else {
-		btn.Opacity(0.5)
+	btn := ui.ButtonBase().
+		Style(attrs...).
+		Disabled(isDisabled)
+
+	if onClick != nil {
+		btn.OnClick(func() {
+			if !isDisabled() {
+				onClick()
+			}
+		})
 	}
 
-	clicked := !disabled && btn.Clicked()
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(12).Bold().TextColor(p.OnDanger)
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(colOnDanger))
 	})
-	return clicked
 }
 
 // AlertBanner renders a restrained inline notice or warning bar adapted to both themes.
-func AlertBanner(c *ui.Context, tone BadgeTone, title string, body string, extra func()) {
-	p := paletteFor(c.Theme().Dark)
-	bg, border, fg := p.SubPanel, p.Border, p.TextSecondary
+func AlertBanner(tone BadgeTone, title string, body string, extra func()) {
 	icon := IconInfo
 	switch tone {
-	case BadgeAccent:
-		bg, border, fg = p.AccentSoft, p.AccentBorder, p.AccentText
 	case BadgeSuccess:
-		bg, border, fg = p.SuccessSoft, p.SuccessBorder, p.Success
 		icon = IconCheck
-	case BadgeWarning:
-		bg, border, fg = p.WarningSoft, p.WarningBorder, p.Warning
-		icon = IconWarn
-	case BadgeDanger:
-		bg, border, fg = p.DangerSoft, p.DangerBorder, p.Danger
+	case BadgeWarning, BadgeDanger:
 		icon = IconWarn
 	}
 
-	ui.Row(c).
-		Padding(10, 12).
-		Radius(6).
-		Background(bg).
-		Border(1, border).
-		AlignItems(ui.Start).
-		Justify(ui.SpaceBetween).
-		Gap(10).
+	fgColor := func() s.Color { _, _, fg := badgeColors(pal(), tone); return fg }
+
+	ui.Row().
+		Style(
+			s.Padding(10, 12),
+			s.Radius(6),
+			s.Background(func() s.Color { bg, _, _ := badgeColors(pal(), tone); return bg }),
+			s.BorderWidth(1),
+			s.BorderColor(func() s.Color { _, border, _ := badgeColors(pal(), tone); return border }),
+			s.Align(s.Start),
+			s.Justify(s.SpaceBetween),
+			s.Gap(10),
+		).
 		Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Grow(1).MinWidth(0).Children(func() {
-				ui.Icon(c, icon).Size(15, 15).TextColor(fg)
-				ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(fgColor))
+				ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(0)).Children(func() {
 					if title != "" {
-						ui.Text(c, title).FontSize(12).Bold().TextColor(fg)
+						ui.Text(title).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(fgColor))
 					}
 					if body != "" {
-						ui.Text(c, body).FontSize(11).TextColor(p.Text).Wrap()
+						ui.Text(body).Style(s.FontSize(11), s.TextColor(colText))
 					}
 				})
 			})
