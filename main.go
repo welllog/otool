@@ -2,6 +2,9 @@ package main
 
 import (
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/welllog/otool/internal/app"
 
@@ -13,6 +16,15 @@ const AppName = "otool"
 
 func main() {
 	application := app.NewApp()
+	defer application.ShutdownMounts()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		application.ShutdownMounts()
+		os.Exit(0)
+	}()
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{

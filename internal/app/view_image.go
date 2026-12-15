@@ -1189,14 +1189,13 @@ func (a *App) startFolderBatchTransform() {
 	if a.folderIsProcessing {
 		return
 	}
-	c := ui.Current()
 	if a.folderSrcPath == "" {
-		c.Toast("请先选择源文件夹")
+		a.Toast("请先选择源文件夹")
 		return
 	}
 	finfo, err := os.Stat(a.folderSrcPath)
 	if err != nil || !finfo.IsDir() {
-		c.Toast("源文件夹路径无效或不存在")
+		a.Toast("源文件夹路径无效或不存在")
 		return
 	}
 	targetOut := a.folderOutPath
@@ -1204,11 +1203,11 @@ func (a *App) startFolderBatchTransform() {
 		targetOut = a.folderSrcPath + "_converted"
 	}
 	if !a.folderReplaceOrig && targetOut == "" {
-		c.Toast("请设置保存目标目录")
+		a.Toast("请设置保存目标目录")
 		return
 	}
 	if !a.folderReplaceOrig && filepath.Clean(targetOut) == filepath.Clean(a.folderSrcPath) {
-		c.Toast("另存目标目录不能与源文件夹相同，若要原地替换请选择【直接替换原文件】模式")
+		a.Toast("另存目标目录不能与源文件夹相同，若要原地替换请选择【直接替换原文件】模式")
 		return
 	}
 

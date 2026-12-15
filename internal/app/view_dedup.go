@@ -114,6 +114,9 @@ func (a *App) ensureDedupCacheMaintenance() {
 		return
 	}
 	a.dedupCacheMaintenance = true
+	if a.win == nil {
+		return
+	}
 	// Called on the UI thread; set the flag synchronously so a scan started in
 	// the same event cannot slip in before the queued update runs.
 	a.dedupCacheBusy = true
@@ -260,6 +263,10 @@ func (a *App) scheduleDedupCacheStatsRefresh() {
 }
 
 func (a *App) refreshDedupCacheStats() {
+	if a.win == nil {
+		a.dedupCacheStatsLoaded = true
+		return
+	}
 	if a.dedupCacheStatsLoading {
 		a.dedupCacheStatsDirty = true
 		a.dedupCacheStatsLastRefresh = time.Now()

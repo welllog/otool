@@ -18,6 +18,7 @@ var navItems = []NavItem{
 	{ID: PageImage, Title: "图片转换", Icon: IconImage},
 	{ID: PageQRCode, Title: "二维码工具", Icon: IconQRCode},
 	{ID: PageDedup, Title: "照片去重", Icon: IconDedup},
+	{ID: PageMount, Title: "远程挂载", Icon: IconMount},
 }
 
 var themeOptions = []struct {

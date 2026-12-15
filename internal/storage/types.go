@@ -107,7 +107,7 @@ type FileItem struct {
 
 // Storage is the unified storage driver interface.
 type Storage interface {
-	// Driver returns driver name ("local", "webdav", "s3")
+	// Driver returns driver name ("local", "webdav")
 	Driver() string
 
 	// List streams files in dir to onFile callback. If recursive is true, scans all subdirectories.

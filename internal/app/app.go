@@ -10,6 +10,7 @@ import (
 
 	"github.com/welllog/otool/internal/services"
 	"github.com/welllog/otool/internal/services/dedup"
+	"github.com/welllog/otool/internal/services/mount"
 	"github.com/welllog/otool/internal/storage"
 
 	"github.com/egoist/mygo"
@@ -27,6 +28,7 @@ const (
 	PageImage
 	PageQRCode
 	PageDedup
+	PageMount
 )
 
 type App struct {
@@ -44,7 +46,10 @@ type App struct {
 	systemDark  bool
 
 	// Services
-	cryptoSrv *services.CryptoService
+	cryptoSrv         *services.CryptoService
+	mountManager      *mount.Manager
+	mountUI           *mountUIState
+	mountShutdownOnce sync.Once
 
 	// --- Text Page State ---
 	textIn            string
@@ -333,7 +338,22 @@ func NewApp() *App {
 		cryptoSrv:       services.NewCryptoService(),
 		dedupEngine:     dedup.NewEngine(),
 		dedupEditingIdx: -1,
+		mountManager:    mount.NewManager(mount.DefaultProfileStore(), ""),
+		mountUI:         newMountUIState(),
 	}
+	app.mountManager.SetOnChange(func() {
+		app.updateSignals(func() {}, app.mountUI.stateSig)
+	})
+	app.mountManager.SetOnLogChange(func(profileID string) {
+		if app.mountUI.logModalOpen.Load() {
+			app.updateSignals(func() {
+				if profileID == app.mountUI.logProfileID {
+					app.syncMountLogText()
+					bumpSig(app.mountUI.logSig)
+				}
+			})
+		}
+	})
 
 	app.initSignals()
 	app.resetTextState()
@@ -724,28 +744,26 @@ func (a *App) updateSignals(fn func(), notify ...*ui.Signal[uint64]) {
 }
 
 func (a *App) dispatchUpdate(fn func(), syncAll bool, notify ...*ui.Signal[uint64]) {
-	run := func() {
-		if a.win == nil {
-			a.headlessMu.Lock()
-			defer a.headlessMu.Unlock()
-			a.stateMu.Lock()
-			fn()
-			a.stateMu.Unlock()
-		} else {
-			fn()
-		}
+	if a.win == nil {
+		// Headless / test mode has no UI event loop; MyGO's reactive graph is
+		// single-threaded, so off-UI goroutines must only mutate App fields
+		// under lock and must not touch ui.Signal instances directly.
+		a.headlessMu.Lock()
+		defer a.headlessMu.Unlock()
+		a.stateMu.Lock()
+		fn()
+		a.stateMu.Unlock()
+		return
+	}
+	a.win.Update(func() {
+		fn()
 		if syncAll {
 			a.syncSignals()
 		}
 		for _, sig := range notify {
 			bumpSig(sig)
 		}
-	}
-	if a.win != nil {
-		a.win.Update(run)
-	} else {
-		run()
-	}
+	})
 }
 
 func (a *App) flushToasts(c *ui.Context) {
@@ -771,8 +789,6 @@ func (a *App) Toast(msg string) {
 		a.win.Update(func() {
 			bumpSig(a.toastSig)
 		})
-	} else {
-		bumpSig(a.toastSig)
 	}
 }
 
@@ -820,6 +836,13 @@ func (a *App) View() {
 		a.applyTheme(c)
 	})
 
+	// Keep mount log modal open flag in sync across button, ESC, and backdrop close.
+	if a.mountUI != nil {
+		ui.Watch(a.mountUI.showLogSig.Get, func(open, _ bool) {
+			a.mountUI.logModalOpen.Store(open)
+		})
+	}
+
 	ui.Row().
 		Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).
 		Children(func() {
@@ -848,6 +871,8 @@ func (a *App) View() {
 									a.viewQRCode()
 								case PageDedup:
 									a.viewDedup()
+								case PageMount:
+									a.viewMount()
 								}
 							})
 						})

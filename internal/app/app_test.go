@@ -51,7 +51,7 @@ func TestAppViewRender(t *testing.T) {
 	}
 
 	// Switch across all pages and verify each renders cleanly without panics
-	pages := []int{PageText, PageFile, PageConversion, PageImage, PageQRCode, PageDedup}
+	pages := []int{PageText, PageFile, PageConversion, PageImage, PageQRCode, PageDedup, PageMount}
 	for _, page := range pages {
 		app.setCurrentPage(page)
 		tt.Frame()
@@ -531,11 +531,9 @@ func TestAppImageFolderBatch(t *testing.T) {
 	tt := ui.NewTester(app.View, 1080, 760)
 	tt.Frame()
 
-	// 2. Trigger batch transform
-	ttTrigger := ui.NewTester(func() {
-		app.startFolderBatchTransform()
-	}, 400, 300)
-	_ = ttTrigger
+	// 2. Trigger batch transform (outside NewTester's reactive batch so the initial
+	// imgStateSig flush completes synchronously before the worker goroutine starts).
+	app.startFolderBatchTransform()
 
 	// Wait for background conversion completion
 	var finalSuccess, finalCopied, finalFail int

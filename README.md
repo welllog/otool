@@ -88,6 +88,15 @@
   - **格式边界**：JPEG/PNG/WebP/AVIF/GIF/BMP/TIFF 支持相似识别；HEIC/HEIF/RAW/DNG/CR2/NEF/ARW 支持字节级精确去重，相似模式会明确计入“已跳过”，不会静默漏图；
   - **可控的缓存管理**：页面展示缩略图/指纹缓存占用与数量，支持查看缓存目录、手动清理过期/超额缓存，以及带确认弹窗的一键清空（不会影响原图）。
 
+### 7. 远程挂载 (Remote Mount)
+- **多协议一站式挂载**：支持 **S3 及兼容对象存储**（AWS S3、Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS 等）、**WebDAV**、**NFS**、**SMB/CIFS**、**SFTP**、**FTP/FTPS**，一键挂载为本地目录或 Windows 盘符。
+- **混合挂载引擎**：
+  - S3 / WebDAV / SMB / SFTP / FTP 由内置 Sidecar `rclone` 驱动（macOS 走零内核扩展 `nfsmount`，Linux 走 FUSE，Windows 走 WinFsp），支持自定义 `rclone` 路径覆盖与随包离线 `winfsp.msi` 引导安装；
+  - NFS 走系统原生客户端（macOS 通过原生管理员授权调用 `/sbin/mount_nfs`，完整支持 `resvport`、`NFSv3/v4`、只读与附加挂载参数；Linux 支持 `gio` / 原生 `mount`；Windows 支持系统 `mount.exe`）。
+- **安全与生命周期管理**：
+  - 凭据经本地 AES-GCM 加密保存于 `~/.otool/mount_profiles.json`，运行时通过临时进程环境变量注入 `rclone`，不落盘明文配置；
+  - 实时日志查看、挂载前连接测试、退出自动清理与异常残留挂载检测/一键强制恢复。
+
 ---
 
 ## 📦 运行与构建
@@ -108,27 +117,57 @@ go build -o otool .
 go build -ldflags "-s -w" -o otool .
 ```
 
-### 一键打包发行（Makefile / scripts/build.sh，产物输出至 `bin/`）
+### Sidecar 依赖准备（远程挂载模块，按需下载）
+常规打包命令不会自动联网下载第三方依赖；若需要将 `rclone`（及 Windows 离线 `winfsp.msi`）一并打进发行包，可先执行一次下载或本地导入，文件会存放至 `build/sidecar/<os>-<arch>/`：
+
 ```bash
-make app      # 构建 macOS otool.app：自动嵌入图标 (build/icon.icns) 与 Info.plist，并施加 ad-hoc 签名
-make windows  # 构建 Windows otool.exe：自动链接 .syso 图标资源，生成带图标的 GUI 可执行文件
-make all      # 同时构建 macOS 与 Windows 产物
-make clean    # 清理 bin/ 目录
+make download-sidecar                                     # 一键下载全平台 6 端 rclone + WinFsp MSI（支持 HTTPS_PROXY / RCLONE_MIRROR_BASE 覆盖）
+./scripts/build.sh download-sidecar darwin-arm64          # 仅下载指定平台/架构（可选 darwin-arm64/amd64、windows-amd64/arm64、linux-amd64/arm64）
+./scripts/fetch_sidecar.sh --import-dir /path/to/files    # 从本地已下载的 rclone-*.zip / winfsp*.msi 离线导入
+make sidecar                                              # 查看当前各端 sidecar 就绪状态
 ```
 
-### 跨平台编译 (Pure Go，无需配置任何交叉编译 CGO 环境)
-```bash
-# macOS ARM64 (Apple Silicon)
-GOOS=darwin GOARCH=arm64 go build -ldflags "-s -w" -o otool-darwin-arm64 .
+### 一键打包发行（Makefile / scripts/build.sh，产物输出至 `bin/`）
+打包脚本默认会自动检测 `build/sidecar/<os>-<arch>/` 并打入对应架构的 sidecar；缺失时仅提示警告并继续构建。可通过参数切换策略：
+- `REQUIRE_SIDECAR=1`：强制要求 sidecar 存在，缺失则报错中止（适合正式发布/CI）。
+- `SKIP_SIDECAR=1` 或 `./scripts/build.sh --no-sidecar ...`：即使本地已存在 sidecar 也跳过打包，产出不含第三方二进制的纯轻量包。
 
-# macOS Intel
+```bash
+make app          # 构建 macOS 双架构发行包 -> bin/otool-darwin-{arm64,amd64}/otool.app（自动嵌入图标、Info.plist、rclone 并施加 ad-hoc 签名）
+make windows      # 构建 Windows 双架构发行包 -> bin/otool-windows-{amd64,arm64}/（自动链接 .syso 图标资源，附带 bin/rclone.exe 与 bin/winfsp.msi）
+make linux        # 构建 Linux 双架构发行包   -> bin/otool-linux-{amd64,arm64}/（附带 bin/rclone）
+make all          # 一次性构建全平台双架构（共 6 个独立目录）：
+                  #   bin/otool-darwin-arm64/otool.app   bin/otool-darwin-amd64/otool.app
+                  #   bin/otool-windows-amd64/           bin/otool-windows-arm64/
+                  #   bin/otool-linux-amd64/             bin/otool-linux-arm64/
+REQUIRE_SIDECAR=1 make all             # 强制要求全部 sidecar 就绪后打包
+SKIP_SIDECAR=1 make all                # 即使本地有 sidecar 也不打进包（亦可 ./scripts/build.sh all --no-sidecar）
+make clean        # 清理 bin/ 目录
+```
+
+传入 `GOARCH` 可只构建单个指定架构（适合本地快速验证）：
+```bash
+GOARCH=arm64 make app       # 仅构建 Apple Silicon macOS -> bin/otool-darwin-arm64/otool.app
+GOARCH=amd64 make app       # 仅构建 Intel macOS         -> bin/otool-darwin-amd64/otool.app
+GOARCH=amd64 make windows   # 仅构建 Windows amd64       -> bin/otool-windows-amd64/
+GOARCH=arm64 make linux     # 仅构建 Linux arm64         -> bin/otool-linux-arm64/
+```
+
+> 注：Windows 图标与 GUI manifest 通过 `build/windows/rsrc_windows_<arch>.syso` 链接。当前仓库已内置 `rsrc_windows_amd64.syso`；若需为 `windows-arm64` 同样嵌入图标与 manifest，本机安装 `go-winres` 后执行打包脚本会自动生成 `rsrc_windows_arm64.syso`。
+
+### 跨平台裸二进制编译 (Pure Go，无需配置任何交叉编译 CGO 环境)
+```bash
+# macOS ARM64 (Apple Silicon) / Intel
+GOOS=darwin GOARCH=arm64 go build -ldflags "-s -w" -o otool-darwin-arm64 .
 GOOS=darwin GOARCH=amd64 go build -ldflags "-s -w" -o otool-darwin-amd64 .
 
-# Windows 64-bit
+# Windows 64-bit (AMD64 / ARM64)
 GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -H windowsgui" -o otool-windows-amd64.exe .
+GOOS=windows GOARCH=arm64 go build -ldflags "-s -w -H windowsgui" -o otool-windows-arm64.exe .
 
-# Linux 64-bit
+# Linux 64-bit (AMD64 / ARM64)
 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o otool-linux-amd64 .
+GOOS=linux GOARCH=arm64 go build -ldflags "-s -w" -o otool-linux-arm64 .
 ```
 
 ### 执行单元测试与数据竞态检查

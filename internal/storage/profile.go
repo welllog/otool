@@ -21,7 +21,6 @@ import (
 const (
 	DriverLocal  = "local"
 	DriverWebDAV = "webdav"
-	DriverS3     = "s3"
 
 	configSubDir   = ".otool"
 	configFileName = "storage_profiles.json"
@@ -38,22 +37,12 @@ type WebDAVConfig struct {
 	RootPath string `json:"root_path"`
 }
 
-type S3Config struct {
-	Endpoint  string `json:"endpoint"`
-	Region    string `json:"region"`
-	Bucket    string `json:"bucket"`
-	AccessKey string `json:"access_key"`
-	SecretKey string `json:"secret_key"` // Encrypted or plain
-	Prefix    string `json:"prefix"`
-}
-
 type Profile struct {
 	ID        string       `json:"id"`
 	Name      string       `json:"name"`
-	Type      string       `json:"type"` // "local", "webdav", "s3"
+	Type      string       `json:"type"` // "local", "webdav"
 	Local     LocalConfig  `json:"local,omitempty"`
 	WebDAV    WebDAVConfig `json:"webdav,omitempty"`
-	S3        S3Config     `json:"s3,omitempty"`
 	CreatedAt time.Time    `json:"created_at"`
 	UpdatedAt time.Time    `json:"updated_at"`
 }
@@ -136,7 +125,7 @@ func configHasEncryptedSecrets() bool {
 		return false
 	}
 	for _, p := range pf.Profiles {
-		if strings.HasPrefix(p.WebDAV.Password, "enc:") || strings.HasPrefix(p.S3.SecretKey, "enc:") {
+		if strings.HasPrefix(p.WebDAV.Password, "enc:") {
 			return true
 		}
 	}

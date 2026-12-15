@@ -19,6 +19,9 @@ otool-*
 # Temporary iconset directory when generating .icns
 *.iconset/
 
+# Bundled sidecar binaries (rclone / winfsp.msi, downloaded via scripts/fetch_sidecar.sh)
+build/sidecar/
+
 # Test & profiling artifacts
 *.test
 *.out
